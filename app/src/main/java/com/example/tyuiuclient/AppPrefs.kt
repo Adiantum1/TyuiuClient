@@ -1,0 +1,351 @@
+package com.example.tyuiuclient
+
+import android.content.Context
+import org.json.JSONArray
+import org.json.JSONObject
+
+enum class TileType(val title: String, val subtitle: String) {
+    SCHEDULE("Расписание", "Пары, аудитории и подгруппы"),
+    COURSES("Курсы Educon", "Мои дисциплины и материалы"),
+    PORTFOLIO("Портфолио", "Достижения и документы"),
+    GRADES("Оценки и БРС", "Итоги и баллы по курсам"),
+    DEADLINES("События", "Ближайшие задания и тесты"),
+    ATTESTATION("Аттестация", "Баллы и рейтинг"),
+}
+
+enum class CustomBgType {
+    NONE, PHOTO, GIF, VIDEO;
+
+    companion object {
+        fun fromName(name: String?): CustomBgType =
+            entries.firstOrNull { it.name == name } ?: NONE
+    }
+}
+
+data class SavedAccount(
+    val id: String,
+    val login: String,
+    val password: String,
+    val fullName: String = "",
+    val customName: String = "",
+    val group: String = "",
+    val scheduleTitle: String = "Расписание",
+    val lastUsedAt: Long = System.currentTimeMillis()
+) {
+    val displayTitle: String
+        get() = customName.ifBlank {
+            fullName.ifBlank { login.substringBefore("@").ifBlank { "Аккаунт" } }
+        }
+
+    val initials: String
+        get() {
+            val parts = displayTitle.trim().split(Regex("""\s+""")).filter { it.isNotBlank() }
+            return when {
+                parts.size >= 2 -> "${parts[0].first().uppercaseChar()}${parts[1].first().uppercaseChar()}"
+                parts.size == 1 -> parts[0].take(2).uppercase()
+                else -> "Т"
+            }
+        }
+}
+
+class AppPrefs(context: Context) {
+    private val prefs = context.getSharedPreferences("tyuiu_prefs", Context.MODE_PRIVATE)
+
+    var login: String
+        get() = prefs.getString("login", "").orEmpty()
+        set(value) = prefs.edit().putString("login", value).apply()
+
+    var password: String
+        get() = prefs.getString("password", "").orEmpty()
+        set(value) = prefs.edit().putString("password", value).apply()
+
+    var customName: String
+        get() = prefs.getString("custom_name", "").orEmpty()
+        set(value) = prefs.edit().putString("custom_name", value.trim()).apply()
+
+    var group: String
+        get() = prefs.getString("group", "АТПб-26-1").orEmpty()
+        set(value) = prefs.edit().putString("group", value).apply()
+
+    var fullName: String
+        get() = prefs.getString("full_name", "").orEmpty()
+        set(value) = prefs.edit().putString("full_name", value).apply()
+
+    var scheduleTitle: String
+        get() = prefs.getString("schedule_title", "Расписание").orEmpty()
+        set(value) = prefs.edit().putString("schedule_title", value).apply()
+
+    var isLoggedIn: Boolean
+        get() = prefs.getBoolean("is_logged_in", false)
+        set(value) = prefs.edit().putBoolean("is_logged_in", value).apply()
+
+    var activeAccountId: String
+        get() = prefs.getString("active_account_id", "").orEmpty()
+        set(value) = prefs.edit().putString("active_account_id", value).apply()
+
+    /**
+     * Background modes:
+     * 0 = Сплошной (без анимации)
+     * 1 = Плавающие точки (частицы 60+ fps)
+     * 2 = Фракталы (лёгкий)
+     * 3 = Цифровые деревья
+     * 4 = Свой фон (фото / GIF / видео)
+     */
+    /**
+     * 0=Сплошной, 1=Точки, 2=Фракталы, 3=Деревья, 4=Свой фон, 5=Аврора, 6=Созвездия, 7=Матрица
+     */
+    var bgMode: Int
+        get() = prefs.getInt("bg_mode", 1)
+        set(value) = prefs.edit().putInt("bg_mode", value.coerceIn(0, 7)).apply()
+
+    var appIconVariant: AppIconVariant
+        get() = AppIconVariant.fromName(prefs.getString("app_icon_variant", null))
+        set(value) = prefs.edit().putString("app_icon_variant", value.name).apply()
+
+    var avatarVersion: Long
+        get() = prefs.getLong("avatar_version", 0L)
+        set(value) = prefs.edit().putLong("avatar_version", value).apply()
+
+    var customAppIconVersion: Long
+        get() = prefs.getLong("custom_app_icon_version", 0L)
+        set(value) = prefs.edit().putLong("custom_app_icon_version", value).apply()
+
+    var customBgUri: String
+        get() = prefs.getString("custom_bg_uri", "").orEmpty()
+        set(value) = prefs.edit().putString("custom_bg_uri", value).apply()
+
+    var customBgType: CustomBgType
+        get() = CustomBgType.fromName(prefs.getString("custom_bg_type", null))
+        set(value) = prefs.edit().putString("custom_bg_type", value.name).apply()
+
+    var particlesOverlayOnCustomBg: Boolean
+        get() = prefs.getBoolean("particles_overlay_custom_bg", true)
+        set(value) = prefs.edit().putBoolean("particles_overlay_custom_bg", value).apply()
+
+    var parallaxEnabled: Boolean
+        get() = prefs.getBoolean("parallax_enabled", true)
+        set(value) = prefs.edit().putBoolean("parallax_enabled", value).apply()
+
+    var splashesEnabled: Boolean
+        get() = prefs.getBoolean("splashes_enabled", true)
+        set(value) = prefs.edit().putBoolean("splashes_enabled", value).apply()
+
+    // Dynamic palette settings
+    var useAutoPalette: Boolean
+        get() = prefs.getBoolean("use_auto_palette", true)
+        set(value) = prefs.edit().putBoolean("use_auto_palette", value).apply()
+
+    var manualPrimaryColor: Int
+        get() = prefs.getInt("manual_primary_color", 0xFF38BDF8.toInt())
+        set(value) = prefs.edit().putInt("manual_primary_color", value).apply()
+
+    var manualSecondaryColor: Int
+        get() = prefs.getInt("manual_secondary_color", 0xFFA855F7.toInt())
+        set(value) = prefs.edit().putInt("manual_secondary_color", value).apply()
+
+    var extractedPrimaryColor: Int
+        get() = prefs.getInt("extracted_primary_color", 0xFF38BDF8.toInt())
+        set(value) = prefs.edit().putInt("extracted_primary_color", value).apply()
+
+    var extractedSecondaryColor: Int
+        get() = prefs.getInt("extracted_secondary_color", 0xFFA855F7.toInt())
+        set(value) = prefs.edit().putInt("extracted_secondary_color", value).apply()
+
+    fun getTiles(): List<TileType> {
+        val saved = prefs.getString("tiles", null) ?: return TileType.entries
+        if (saved.isBlank()) return emptyList()
+        return saved.split(",").mapNotNull { name ->
+            TileType.entries.firstOrNull { it.name == name }
+        }
+    }
+
+    fun saveTiles(tiles: List<TileType>) {
+        prefs.edit().putString("tiles", tiles.joinToString(",") { it.name }).apply()
+    }
+
+    // ==================== MULTI-ACCOUNT PERSISTENCE ====================
+
+    fun getSavedAccounts(): List<SavedAccount> {
+        val raw = prefs.getString("saved_accounts_json", null)
+        val parsed = if (!raw.isNullOrBlank()) {
+            runCatching {
+                val arr = JSONArray(raw)
+                buildList {
+                    for (i in 0 until arr.length()) {
+                        val obj = arr.getJSONObject(i)
+                        val loginVal = obj.optString("login")
+                        if (loginVal.isBlank()) continue
+                        add(
+                            SavedAccount(
+                                id = obj.optString("id").ifBlank { normalizeAccountId(loginVal) },
+                                login = loginVal,
+                                password = obj.optString("password"),
+                                fullName = obj.optString("fullName"),
+                                customName = obj.optString("customName"),
+                                group = obj.optString("group"),
+                                scheduleTitle = obj.optString("scheduleTitle", "Расписание"),
+                                lastUsedAt = obj.optLong("lastUsedAt", 0L)
+                            )
+                        )
+                    }
+                }
+            }.getOrDefault(emptyList())
+        } else {
+            emptyList()
+        }
+
+        if (parsed.isEmpty() && isLoggedIn && login.isNotBlank() && password.isNotBlank()) {
+            val migrated = SavedAccount(
+                id = normalizeAccountId(login),
+                login = login,
+                password = password,
+                fullName = fullName,
+                customName = customName,
+                group = group,
+                scheduleTitle = scheduleTitle
+            )
+            saveAccounts(listOf(migrated))
+            activeAccountId = migrated.id
+            return listOf(migrated)
+        }
+        return parsed.sortedByDescending { it.lastUsedAt }
+    }
+
+    fun saveAccounts(accounts: List<SavedAccount>) {
+        val arr = JSONArray()
+        accounts.forEach { acc ->
+            arr.put(
+                JSONObject().apply {
+                    put("id", acc.id)
+                    put("login", acc.login)
+                    put("password", acc.password)
+                    put("fullName", acc.fullName)
+                    put("customName", acc.customName)
+                    put("group", acc.group)
+                    put("scheduleTitle", acc.scheduleTitle)
+                    put("lastUsedAt", acc.lastUsedAt)
+                }
+            )
+        }
+        prefs.edit().putString("saved_accounts_json", arr.toString()).apply()
+    }
+
+    fun upsertAccount(account: SavedAccount): List<SavedAccount> {
+        val normalized = account.copy(
+            id = normalizeAccountId(account.login),
+            lastUsedAt = System.currentTimeMillis()
+        )
+        val updated = getSavedAccounts()
+            .filterNot { it.id == normalized.id }
+            .plus(normalized)
+            .sortedByDescending { it.lastUsedAt }
+        saveAccounts(updated)
+        return updated
+    }
+
+    fun removeAccount(accountId: String): List<SavedAccount> {
+        val updated = getSavedAccounts().filterNot { it.id == accountId }
+        saveAccounts(updated)
+        if (activeAccountId == accountId) {
+            activeAccountId = updated.firstOrNull()?.id.orEmpty()
+        }
+        return updated
+    }
+
+    fun applyAccountToActivePrefs(account: SavedAccount) {
+        prefs.edit()
+            .putString("active_account_id", account.id)
+            .putString("login", account.login)
+            .putString("password", account.password)
+            .putString("full_name", account.fullName)
+            .putString("custom_name", account.customName)
+            .putString("group", account.group)
+            .putString("schedule_title", account.scheduleTitle.ifBlank { "Расписание" })
+            .putBoolean("is_logged_in", true)
+            .apply()
+        upsertAccount(account)
+    }
+
+    fun logout(removeCurrentFromSaved: Boolean = false) {
+        val currentId = activeAccountId.ifBlank { normalizeAccountId(login) }
+        if (removeCurrentFromSaved && currentId.isNotBlank()) {
+            removeAccount(currentId)
+        }
+        prefs.edit()
+            .remove("password")
+            .putString("login", "")
+            .putString("full_name", "")
+            .putString("custom_name", "")
+            .putString("active_account_id", "")
+            .putBoolean("is_logged_in", false)
+            .apply()
+    }
+
+    fun exportLayoutJson(): String {
+        val tilesJson = getTiles().joinToString(",") { "\"${it.name}\"" }
+        fun setToJson(s: Set<String>) = s.joinToString(",") {
+            "\"${it.replace("\\", "\\\\").replace("\"", "\\\"")}\""
+        }
+        return """{"tiles":[$tilesJson],"hiddenCourses":[${setToJson(hiddenCourses)}],"hiddenGrades":[${setToJson(hiddenGrades)}],"hiddenEvents":[${setToJson(hiddenEvents)}]}"""
+    }
+
+    fun importLayoutJson(raw: String): Boolean {
+        val tilesMatch = Regex(""""tiles"\s*:\s*\[(.*?)]""").find(raw) ?: return false
+        val parsedTiles = Regex(""""([^"]+)"""").findAll(tilesMatch.groupValues[1])
+            .mapNotNull { m -> runCatching { TileType.valueOf(m.groupValues[1]) }.getOrNull() }
+            .toList()
+        if (parsedTiles.isNotEmpty()) saveTiles(parsedTiles)
+
+        fun extractSet(key: String): Set<String> {
+            val m = Regex(""""$key"\s*:\s*\[(.*?)]""").find(raw) ?: return emptySet()
+            return Regex(""""((?:\\.|[^"\\])*)"""").findAll(m.groupValues[1]).map { item ->
+                item.groupValues[1].replace("\\\"", "\"").replace("\\\\", "\\")
+            }.toSet()
+        }
+
+        hiddenCourses = extractSet("hiddenCourses")
+        hiddenGrades = extractSet("hiddenGrades")
+        hiddenEvents = extractSet("hiddenEvents")
+        return true
+    }
+
+    var hiddenCourses: Set<String>
+        get() = prefs.getStringSet("hidden_courses", emptySet())?.toSet() ?: emptySet()
+        set(value) = prefs.edit().putStringSet("hidden_courses", HashSet(value)).apply()
+
+    var hiddenGrades: Set<String>
+        get() = prefs.getStringSet("hidden_grades", emptySet())?.toSet() ?: emptySet()
+        set(value) = prefs.edit().putStringSet("hidden_grades", HashSet(value)).apply()
+
+    var hiddenEvents: Set<String>
+        get() = prefs.getStringSet("hidden_events", emptySet())?.toSet() ?: emptySet()
+        set(value) = prefs.edit().putStringSet("hidden_events", HashSet(value)).apply()
+
+    companion object {
+        fun normalizeAccountId(login: String): String = login.trim().lowercase()
+    }
+    fun getRecentCourseIds(): List<String> {
+        val saved = prefs.getString("recent_course_ids", "").orEmpty()
+        if (saved.isBlank()) return emptyList()
+        return saved.split(",").filter { it.isNotBlank() }
+    }
+
+    fun recordRecentCourse(courseId: String, maxCount: Int = 3) {
+        if (courseId.isBlank()) return
+        val updated = buildList {
+            add(courseId)
+            addAll(getRecentCourseIds().filter { it != courseId })
+        }.take(maxCount)
+        prefs.edit().putString("recent_course_ids", updated.joinToString(",")).apply()
+    }
+
+    fun getSubgroupFilter(accountId: String): String {
+        val key = "subgroup_filter_${accountId.ifBlank { "default" }}"
+        return prefs.getString(key, "all").orEmpty().ifBlank { "all" }
+    }
+
+    fun setSubgroupFilter(accountId: String, value: String) {
+        val key = "subgroup_filter_${accountId.ifBlank { "default" }}"
+        prefs.edit().putString(key, value).apply()
+    }
+}

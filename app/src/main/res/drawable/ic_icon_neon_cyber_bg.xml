@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path android:pathData="M0,0 H108 V108 H0 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:type="linear"
+                android:startX="0"
+                android:startY="0"
+                android:endX="108"
+                android:endY="108">
+                <item android:color="#FF090D1F" android:offset="0.0" />
+                <item android:color="#FF150B2E" android:offset="0.55" />
+                <item android:color="#FF070A16" android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+    <!-- Subtle cyber grid lines -->
+    <path
+        android:strokeColor="#2200F0FF"
+        android:strokeWidth="0.9"
+        android:pathData="M0,36 H108 M0,72 H108 M36,0 V108 M72,0 V108" />
+</vector>

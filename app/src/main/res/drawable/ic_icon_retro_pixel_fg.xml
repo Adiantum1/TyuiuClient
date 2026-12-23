@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Pixelated CRT frame corners -->
+    <path
+        android:fillColor="#FF10B981"
+        android:pathData="M28,28 H40 V33 H33 V40 H28 Z M68,28 H80 V40 H75 V33 H68 Z M28,68 H33 V75 H40 V80 H28 Z M75,68 H80 V80 H68 V75 H75 Z" />
+    <!-- 8-bit shadow T -->
+    <path
+        android:fillColor="#FF065F46"
+        android:pathData="M38,40 H74 V48 H60 V74 H52 V48 H38 Z" />
+    <!-- 8-bit bright phosphor green T -->
+    <path
+        android:fillColor="#FF34D399"
+        android:pathData="M36,38 H72 V46 H58 V72 H50 V46 H36 Z" />
+    <!-- Retro amber pixel spark -->
+    <path
+        android:fillColor="#FFFDE047"
+        android:pathData="M66,56 H72 V62 H66 Z M60,62 H66 V68 H60 Z" />
+</vector>
