@@ -11,6 +11,8 @@ import java.util.concurrent.TimeUnit
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import java.io.IOException
 import java.net.SocketTimeoutException
+import java.time.DayOfWeek
+import java.time.LocalDate
 data class FetchResult(
     val scheduleTitle: String,
     val xlsxBytes: ByteArray,
@@ -284,9 +286,12 @@ class TyuiuClient {
     ): Pair<String, String>? {
         val dateRegex = Regex("""(\d{2})\.(\d{2})\s*-\s*(\d{2})\.(\d{2})""")
         val idRegex = Regex("""id=(\d+)""")
-        data class Candidate(val sortKey: Int, val name: String, val href: String)
 
-        val candidates = mutableListOf<Candidate>()
+        val today = LocalDate.now()
+        // В воскресенье уже берём расписание на следующую неделю
+        val refDate = if (today.dayOfWeek == DayOfWeek.SUNDAY) today.plusDays(1) else today
+
+        val candidates = mutableListOf<ScheduleCandidate>()
         var fallback: Pair<String, String>? = null
 
         for (a in section.select("a[href*=mod/resource/view.php]")) {
@@ -300,17 +305,49 @@ class TyuiuClient {
             if (m != null) {
                 val d1 = m.groupValues[1].toInt()
                 val m1 = m.groupValues[2].toInt()
+                val d2 = m.groupValues[3].toInt()
+                val m2 = m.groupValues[4].toInt()
                 val resId = idRegex.find(href)?.groupValues?.get(1)?.toIntOrNull() ?: 0
-                val acadMonth = if (m1 >= 9) m1 else m1 + 12
-                val key = acadMonth * 1_000_000 + d1 * 10_000 + (resId % 10_000)
-                candidates.add(Candidate(key, name, href))
+
+                val start = resolveAcademicDate(d1, m1, refDate)
+                val end = resolveAcademicDate(d2, m2, refDate)
+                if (start != null && end != null) {
+                    candidates.add(ScheduleCandidate(start, end, resId, name, href))
+                }
             } else if (name.lowercase().contains("основное")) {
                 fallback = name to href
             }
         }
 
-        return candidates.maxByOrNull { it.sortKey }?.let { it.name to it.href } ?: fallback
+        if (candidates.isEmpty()) return fallback
+
+        val currentWeek = candidates
+            .filter { !refDate.isBefore(it.startDate) && !refDate.isAfter(it.endDate) }
+            .maxByOrNull { it.resId }
+
+        val chosen = currentWeek
+            ?: candidates
+                .filter { it.startDate.isAfter(refDate) }
+                .minWithOrNull(compareBy<ScheduleCandidate> { it.startDate }.thenByDescending { it.resId })
+            ?: candidates.maxWith(compareBy<ScheduleCandidate> { it.startDate }.thenBy { it.resId })
+
+        return chosen.title to chosen.url
     }
+    private data class ScheduleCandidate(
+        val startDate: LocalDate,
+        val endDate: LocalDate,
+        val resId: Int,
+        val title: String,
+        val url: String
+    )
+
+    private fun resolveAcademicDate(day: Int, month: Int, refDate: LocalDate): LocalDate? {
+        val acadStartYear = if (refDate.monthValue >= 9) refDate.year else refDate.year - 1
+        val year = if (month >= 9) acadStartYear else acadStartYear + 1
+        return runCatching { LocalDate.of(year, month, day) }.getOrNull()
+    }
+
+
 
     private fun findZfoLink(
         section: org.jsoup.nodes.Element,

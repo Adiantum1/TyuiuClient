@@ -19,8 +19,12 @@ import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import java.io.File
 import java.util.concurrent.TimeUnit
+import android.net.Uri
+import okhttp3.OkHttpClient
+import okhttp3.Request
 
 class ScheduleCheckWorker(
+
     appContext: Context,
     params: WorkerParameters
 ) : CoroutineWorker(appContext, params) {
@@ -32,6 +36,7 @@ class ScheduleCheckWorker(
         val login = prefs.login.trim()
         val password = prefs.password
         val group = prefs.group.trim()
+        runCatching { checkAppUpdate() }
         if (login.isBlank() || password.isBlank() || group.isBlank()) {
             return Result.success()
         }
@@ -83,6 +88,97 @@ class ScheduleCheckWorker(
             // Если сервер ТИУ временно «спит» — пробуем ещё раз позже, но не бесконечно
             if (runAttemptCount < 2) Result.retry() else Result.success()
         }
+    }
+    private fun checkAppUpdate() {
+        val currentVersion = applicationContext.packageManager
+            .getPackageInfo(applicationContext.packageName, 0)
+            .versionName
+            .orEmpty()
+        if (currentVersion.isBlank()) return
+
+        val http = OkHttpClient.Builder()
+            .connectTimeout(15, TimeUnit.SECONDS)
+            .readTimeout(15, TimeUnit.SECONDS)
+            .build()
+
+        val req = Request.Builder()
+            .url("https://api.github.com/repos/Adiantum1/TyuiuClient/releases/latest")
+            .header("Accept", "application/vnd.github+json")
+            .header("User-Agent", "TyuiuClient-Android")
+            .build()
+
+        val json = http.newCall(req).execute().use { resp ->
+            if (!resp.isSuccessful) return
+            resp.body?.string().orEmpty()
+        }
+
+        val tagName = Regex(""""tag_name"\s*:\s*"([^"]+)"""").find(json)?.groupValues?.get(1) ?: return
+        val releaseUrl = Regex(""""html_url"\s*:\s*"([^"]+)"""").find(json)?.groupValues?.get(1)
+            ?: "https://github.com/Adiantum1/TyuiuClient/releases/latest"
+
+        if (!isNewerVersion(tagName, currentVersion)) return
+
+        val updatePrefs = applicationContext.getSharedPreferences("app_update_prefs", Context.MODE_PRIVATE)
+        if (updatePrefs.getString("last_notified_tag", null) == tagName) return
+
+        showUpdateNotification(tagName, releaseUrl)
+        updatePrefs.edit().putString("last_notified_tag", tagName).apply()
+    }
+
+    private fun isNewerVersion(remoteTag: String, localVersion: String): Boolean {
+        val remote = remoteTag.trim().removePrefix("v").removePrefix("V")
+            .split(".").map { it.toIntOrNull() ?: 0 }
+        val local = localVersion.trim().removePrefix("v").removePrefix("V")
+            .split(".").map { it.toIntOrNull() ?: 0 }
+        val maxLen = maxOf(remote.size, local.size)
+        for (i in 0 until maxLen) {
+            val r = remote.getOrElse(i) { 0 }
+            val l = local.getOrElse(i) { 0 }
+            if (r != l) return r > l
+        }
+        return false
+    }
+
+    private fun showUpdateNotification(versionTag: String, releaseUrl: String) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val granted = ContextCompat.checkSelfPermission(
+                applicationContext,
+                Manifest.permission.POST_NOTIFICATIONS
+            ) == PackageManager.PERMISSION_GRANTED
+            if (!granted) return
+        }
+
+        val manager = applicationContext.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val channel = NotificationChannel(
+                UPDATE_CHANNEL_ID,
+                "Обновления приложения",
+                NotificationManager.IMPORTANCE_DEFAULT
+            ).apply {
+                description = "Уведомления о выходе новых версий клиента ТИУ"
+            }
+            manager.createNotificationChannel(channel)
+        }
+
+        val openUrlIntent = Intent(Intent.ACTION_VIEW, Uri.parse(releaseUrl)).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK
+        }
+        val pendingIntent = PendingIntent.getActivity(
+            applicationContext,
+            1,
+            openUrlIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val notification = NotificationCompat.Builder(applicationContext, UPDATE_CHANNEL_ID)
+            .setSmallIcon(android.R.drawable.stat_sys_download_done)
+            .setContentTitle("Вышло обновление $versionTag")
+            .setContentText("Нажмите, чтобы скачать новую версию с GitHub")
+            .setContentIntent(pendingIntent)
+            .setAutoCancel(true)
+            .build()
+
+        manager.notify(UPDATE_NOTIFICATION_ID, notification)
     }
 
     private fun shortDayName(dayName: String): Pair<Int, String> =
@@ -159,6 +255,9 @@ class ScheduleCheckWorker(
         private const val WORK_NAME = "tyuiu_schedule_check"
         private const val CHANNEL_ID = "schedule_changes"
         private const val NOTIFICATION_ID = 13128
+
+        private const val UPDATE_CHANNEL_ID = "app_updates"
+        private const val UPDATE_NOTIFICATION_ID = 13129
 
         fun schedule(context: Context) {
             val constraints = Constraints.Builder()
