@@ -29,6 +29,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.font.FontWeight
@@ -271,6 +272,7 @@ fun NightSplashText(
     modifier: Modifier = Modifier,
     rotationDeg: Float = -11f
 ) {
+    val light = MaterialTheme.colorScheme.surface.luminance() > 0.45f
     val infinite = rememberInfiniteTransition(label = "minecraft_splash")
     val pulseScale by infinite.animateFloat(
         initialValue = if (splash.isSuperRare) 0.96f else 0.94f,
@@ -291,8 +293,9 @@ fun NightSplashText(
         label = "rare_shimmer"
     )
 
+    val safeModifier = if (light) modifier.padding(horizontal = 12.dp, vertical = 3.dp) else modifier
     val containerModifier = if (splash.isSuperRare) {
-        modifier
+        safeModifier
             .graphicsLayer {
                 rotationZ = rotationDeg
                 scaleX = pulseScale
@@ -321,7 +324,7 @@ fun NightSplashText(
             )
             .padding(horizontal = 10.dp, vertical = 4.dp)
     } else {
-        modifier.graphicsLayer {
+        safeModifier.graphicsLayer {
             rotationZ = rotationDeg
             scaleX = pulseScale
             scaleY = pulseScale
@@ -331,7 +334,7 @@ fun NightSplashText(
     Box(modifier = containerModifier) {
         if (splash.isSuperRare) {
             val rareBrush = Brush.linearGradient(
-                colors = listOf(
+                colors = if (light) listOf(Color(0xFFFF4D26), Color(0xFFDB2777), Color(0xFF008FEF), Color(0xFFFF4D26)).map { themeAccentForSurface(it, false) } else listOf(
                     Color(0xFFFFF066),
                     Color(0xFFFF9DE2),
                     Color(0xFF7DD3FC),
@@ -343,12 +346,12 @@ fun NightSplashText(
             Text(
                 text = splash.text,
                 fontSize = 15.sp,
-                fontWeight = FontWeight.Black,
+                fontWeight = if (light) FontWeight.SemiBold else FontWeight.Black,
                 textAlign = TextAlign.Center,
-                style = MaterialTheme.typography.labelLarge.copy(
+                style = if (light) dashboardGlyphStyle(MaterialTheme.typography.labelLarge.copy(brush = rareBrush), true) else MaterialTheme.typography.labelLarge.copy(
                     brush = rareBrush,
                     shadow = Shadow(
-                        color = Color(0xFF4C1D95),
+                        color = if (light) Color.White.copy(alpha = 0.45f) else Color(0xFF4C1D95),
                         offset = Offset(2f, 2f),
                         blurRadius = 8f
                     )
@@ -357,13 +360,13 @@ fun NightSplashText(
         } else {
             Text(
                 text = splash.text,
-                color = Color(0xFFFDE047),
+                color = if (light) themeAccentForSurface(Color(0xFFFF4D26), false) else Color(0xFFFDE047),
                 fontSize = 15.sp,
-                fontWeight = FontWeight.ExtraBold,
+                fontWeight = if (light) FontWeight.SemiBold else FontWeight.ExtraBold,
                 textAlign = TextAlign.Center,
-                style = MaterialTheme.typography.labelLarge.copy(
+                style = if (light) dashboardGlyphStyle(MaterialTheme.typography.labelLarge, true) else MaterialTheme.typography.labelLarge.copy(
                     shadow = Shadow(
-                        color = Color(0xE63B2F00),
+                        color = if (light) Color.White.copy(alpha = 0.55f) else Color(0xE63B2F00),
                         offset = Offset(2.5f, 2.5f),
                         blurRadius = 2f
                     )

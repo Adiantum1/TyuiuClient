@@ -7,6 +7,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Refresh
@@ -41,10 +42,10 @@ fun GradesOverviewScreen(
     Scaffold(
         containerColor = Color.Transparent,
         topBar = {
-            TopAppBar(
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent),
-                title = { Text("Оценки и БРС") },
-                navigationIcon = { TextButton(onClick = onBack) { Text("Назад") } },
+            SecondaryFloatingTopBar(
+                title = "Оценки и БРС",
+                contentInset = SecondaryWideInset,
+                onBack = onBack,
                 actions = {
                     IconButton(onClick = { editMode = !editMode }) {
                         Icon(
@@ -72,29 +73,27 @@ fun GradesOverviewScreen(
         ) {
             when {
                 isLoading && grades.isEmpty() -> {
-                    CircularProgressIndicator(modifier = Modifier.align(Alignment.Center))
+                    CircularProgressIndicator(modifier = Modifier.align(Alignment.Center).lightForegroundPlate(10.dp))
                 }
                 errorText != null && grades.isEmpty() -> {
                     Text(
                         text = errorText,
                         color = MaterialTheme.colorScheme.error,
-                        modifier = Modifier.align(Alignment.Center).padding(24.dp)
+                        modifier = Modifier.align(Alignment.Center).lightForegroundPlate().padding(24.dp)
                     )
                 }
                 grades.isEmpty() -> {
-                    Text("Оценок пока нет", modifier = Modifier.align(Alignment.Center))
+                    Text("Оценок пока нет", modifier = Modifier.align(Alignment.Center).lightForegroundPlate(10.dp))
                 }
                 else -> {
                     LazyColumn(
                         modifier = Modifier.fillMaxSize(),
-                        contentPadding = PaddingValues(12.dp),
+                        contentPadding = secondaryListPadding(),
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         items(visibleGrades, key = { it.courseId }) { item ->
                             val hasScore = item.grade != "-" && item.grade.isNotBlank()
-                            Card(
-                                border = techCardBorder(),
-                                colors = CardDefaults.cardColors(containerColor = TechColors.Surface),
+                            SecondaryGlassCard(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .clickable(enabled = !editMode) { onOpenCourseGrades(item) }
@@ -108,6 +107,8 @@ fun GradesOverviewScreen(
                                     Text(
                                         text = item.courseTitle,
                                         style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.onSurface,
                                         modifier = Modifier.weight(1f).padding(end = 12.dp)
                                     )
                                     if (editMode) {
@@ -115,16 +116,17 @@ fun GradesOverviewScreen(
                                             Icon(Icons.Default.Delete, contentDescription = "Скрыть")
                                         }
                                     } else {
-                                        Text(
-                                            text = item.grade,
-                                            style = MaterialTheme.typography.titleMedium,
-                                            fontWeight = FontWeight.Bold,
-                                            color = if (hasScore) {
-                                                MaterialTheme.colorScheme.primary
-                                            } else {
-                                                MaterialTheme.colorScheme.onSurfaceVariant
-                                            }
-                                        )
+                                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                            Text(
+                                                text = item.grade,
+                                                style = MaterialTheme.typography.titleMedium,
+                                                fontWeight = FontWeight.Bold,
+                                                color = if (hasScore) MaterialTheme.colorScheme.primary
+                                                else MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                            Icon(Icons.Default.ChevronRight, contentDescription = null,
+                                                modifier = Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        }
                                     }
                                 }
                             }
@@ -132,19 +134,14 @@ fun GradesOverviewScreen(
 
                         if (editMode && hiddenGrades.isNotEmpty()) {
                             item {
-                                Text(
-                                    text = "Скрытые (${hiddenGrades.size})",
-                                    style = MaterialTheme.typography.labelLarge,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.padding(top = 12.dp, bottom = 4.dp)
+                                SecondarySectionHeading(
+                                    title = "Скрытые (${hiddenGrades.size})",
+                                    accent = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
                             items(hiddenGrades, key = { "hidden_${it.courseId}" }) { item ->
-                                Card(
-                                    border = techCardBorder(),
-                                    colors = CardDefaults.cardColors(
-                                        containerColor = TechColors.Surface.copy(alpha = 0.45f)
-                                    ),
+                                SecondaryGlassCard(
+                                    frosted = false,
                                     modifier = Modifier.fillMaxWidth()
                                 ) {
                                     Row(
@@ -186,10 +183,10 @@ fun CourseGradesScreen(
     Scaffold(
         containerColor = Color.Transparent,
         topBar = {
-            TopAppBar(
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent),
-                title = { Text(courseTitle, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                navigationIcon = { TextButton(onClick = onBack) { Text("Назад") } },
+            SecondaryFloatingTopBar(
+                title = courseTitle,
+                contentInset = SecondaryWideInset,
+                onBack = onBack,
                 actions = {
                     IconButton(enabled = !isLoading, onClick = onRefresh) {
                         if (isLoading) {
@@ -211,35 +208,28 @@ fun CourseGradesScreen(
         ) {
             when {
                 isLoading && items.isEmpty() -> {
-                    CircularProgressIndicator(modifier = Modifier.align(Alignment.Center))
+                    CircularProgressIndicator(modifier = Modifier.align(Alignment.Center).lightForegroundPlate(10.dp))
                 }
                 errorText != null && items.isEmpty() -> {
                     Text(
                         text = errorText,
                         color = MaterialTheme.colorScheme.error,
-                        modifier = Modifier.align(Alignment.Center).padding(24.dp)
+                        modifier = Modifier.align(Alignment.Center).lightForegroundPlate().padding(24.dp)
                     )
                 }
                 items.isEmpty() -> {
-                    Text("В этом курсе оценки не выставлены", modifier = Modifier.align(Alignment.Center))
+                    Text("В этом курсе оценки не выставлены", modifier = Modifier.align(Alignment.Center).lightForegroundPlate(10.dp))
                 }
                 else -> {
                     LazyColumn(
                         modifier = Modifier.fillMaxSize(),
-                        contentPadding = PaddingValues(12.dp),
+                        contentPadding = secondaryListPadding(),
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         items(items) { g ->
                             val hasScore = g.grade != "-" && g.grade.isNotBlank()
-                            Card(
-                                border = techCardBorder(),
-                                colors = if (g.isTotal) {
-                                    CardDefaults.cardColors(
-                                        containerColor = MaterialTheme.colorScheme.primaryContainer
-                                    )
-                                } else {
-                                    CardDefaults.cardColors(containerColor = TechColors.Surface)
-                                },
+                            SecondaryGlassCard(
+                                accent = if (g.isTotal) MaterialTheme.colorScheme.primary else null,
                                 modifier = Modifier.fillMaxWidth()
                             ) {
                                 Row(
@@ -248,11 +238,19 @@ fun CourseGradesScreen(
                                         .padding(14.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                                    Column(
+                                        modifier = Modifier.weight(1f).padding(end = 12.dp),
+                                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        if (g.isTotal) {
+                                            Text("ИТОГ", style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
+                                        }
                                         Text(
                                             text = g.name,
-                                            style = MaterialTheme.typography.bodyMedium,
-                                            fontWeight = if (g.isTotal) FontWeight.Bold else FontWeight.Normal
+                                            style = if (g.isTotal) MaterialTheme.typography.titleSmall else MaterialTheme.typography.bodyMedium,
+                                            fontWeight = if (g.isTotal) FontWeight.Bold else FontWeight.Medium,
+                                            color = MaterialTheme.colorScheme.onSurface
                                         )
                                         if (g.range.isNotBlank()) {
                                             Text(
@@ -262,7 +260,7 @@ fun CourseGradesScreen(
                                             )
                                         }
                                     }
-                                    Column(horizontalAlignment = Alignment.End) {
+                                    Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(3.dp)) {
                                         Text(
                                             text = g.grade,
                                             style = MaterialTheme.typography.titleMedium,
@@ -274,9 +272,8 @@ fun CourseGradesScreen(
                                             }
                                         )
                                         if (g.percentage.isNotBlank() && g.percentage != "-") {
-                                            Text(
+                                            SecondaryStatusChip(
                                                 text = g.percentage,
-                                                style = MaterialTheme.typography.labelSmall,
                                                 color = MaterialTheme.colorScheme.secondary
                                             )
                                         }

@@ -12,6 +12,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -407,15 +409,18 @@ fun CustomMediaBackground(
 // ==================== UNIFIED BACKGROUND HOST WITH PARALLAX ====================
 
 @Composable
-fun AppBackgroundHost(
+internal fun AppBackgroundHost(
     bgMode: Int,
     customBgUri: String,
     customBgType: CustomBgType,
     particlesOverlayOnCustomBg: Boolean,
     parallaxTilt: Offset,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    dotJellyInput: DotJellyInput? = null,
+    treeController: TreeSimulationController? = null
 ) {
     val maxShiftPx = 28f
+    val lightTheme = MaterialTheme.colorScheme.surface.luminance() > 0.45f
     val parallaxModifier = Modifier
         .fillMaxSize()
         .graphicsLayer {
@@ -434,13 +439,15 @@ fun AppBackgroundHost(
                     .fillMaxSize()
                     .background(
                         Brush.verticalGradient(
-                            colors = listOf(Color(0xFF0D1117), Color(0xFF101620), Color(0xFF090C10))
+                            colors = if (lightTheme) listOf(Color(0xFFF7FAFC), Color(0xFFE9EFF4), Color(0xFFF0F4F7))
+                            else listOf(Color(0xFF0D1117), Color(0xFF101620), Color(0xFF090C10))
                         )
                     )
             )
-            1 -> FloatingParticlesBackground(modifier = parallaxModifier)
+            1 -> DotJellyBackground(input = dotJellyInput ?: remember { DotJellyInput() },
+                parallaxTilt = parallaxTilt, modifier = parallaxModifier)
             2 -> FractalBackground(bgMode = 1, modifier = parallaxModifier)
-            3 -> FractalBackground(bgMode = 2, modifier = parallaxModifier)
+            3 -> FractalBackground(bgMode = 2, modifier = parallaxModifier, treeController = treeController)
             4 -> {
                 CustomMediaBackground(
                     uriString = customBgUri,
@@ -458,7 +465,17 @@ fun AppBackgroundHost(
             5 -> AuroraBackground(parallaxTilt = parallaxTilt, modifier = Modifier.fillMaxSize())
             6 -> ConstellationsBackground(parallaxTilt = parallaxTilt, modifier = Modifier.fillMaxSize())
             7 -> MatrixGridBackground(parallaxTilt = parallaxTilt, modifier = Modifier.fillMaxSize())
+            LAVA_LAMP_BG_MODE -> LavaLampBackground(modifier = parallaxModifier)
             else -> FloatingParticlesBackground(modifier = parallaxModifier)
         }
+        // Keep 88% of the original wallpaper contrast even in the light theme.
+        // Readability belongs to the foreground surfaces, not a full-screen white film.
+        ThemeWallpaperVeil(dark = !lightTheme, bgMode = bgMode)
     }
+}
+
+@Composable
+internal fun ThemeWallpaperVeil(dark: Boolean, bgMode: Int) {
+    val alpha = themeWallpaperVeilAlpha(dark, bgMode)
+    if (alpha > 0f) Box(Modifier.fillMaxSize().background(Color(0xFFF7FAFC).copy(alpha = alpha)))
 }

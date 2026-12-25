@@ -17,58 +17,72 @@ object XlsxScheduleParser {
         val maxCol: Int
     )
 
-    fun parse(xlsxBytes: ByteArray, groupName: String): List<DaySchedule> {
+    private fun readSheets(xlsxBytes: ByteArray): List<SheetData> {
         val entries = mutableMapOf<String, ByteArray>()
         ZipInputStream(ByteArrayInputStream(xlsxBytes)).use { zis ->
             var entry = zis.nextEntry
             while (entry != null) {
-                if (!entry.isDirectory) {
-                    entries[entry.name] = zis.readBytes()
-                }
+                if (!entry.isDirectory) entries[entry.name] = zis.readBytes()
                 entry = zis.nextEntry
             }
         }
-
-        val sharedStrings = entries["xl/sharedStrings.xml"]?.let { parseSharedStrings(ByteArrayInputStream(it)) } ?: emptyList()
-        val rels = entries["xl/_rels/workbook.xml.rels"]?.let { parseRels(ByteArrayInputStream(it)) } ?: emptyMap()
-        val sheetsMeta = entries["xl/workbook.xml"]?.let { parseWorkbook(ByteArrayInputStream(it)) } ?: emptyList()
-
-        var targetSheet: SheetData? = null
-        var groupCol = -1
-        var timeCol = -1
-        var headerRow = -1
-
-        for ((name, rId) in sheetsMeta) {
-            if (name == "!") continue
-            val target = rels[rId] ?: continue
+        val sharedStrings = entries["xl/sharedStrings.xml"]?.let { parseSharedStrings(ByteArrayInputStream(it)) }.orEmpty()
+        val rels = entries["xl/_rels/workbook.xml.rels"]?.let { parseRels(ByteArrayInputStream(it)) }.orEmpty()
+        val sheetsMeta = entries["xl/workbook.xml"]?.let { parseWorkbook(ByteArrayInputStream(it)) }.orEmpty()
+        return sheetsMeta.mapNotNull { (name, rId) ->
+            if (name == "!") return@mapNotNull null
+            val target = rels[rId] ?: return@mapNotNull null
             val path = if (target.startsWith("/")) target.drop(1) else "xl/$target"
-            val sheetBytes = entries[path] ?: continue
-            val sheet = parseSheet(name, ByteArrayInputStream(sheetBytes), sharedStrings)
+            val sheetBytes = entries[path] ?: return@mapNotNull null
+            parseSheet(name, ByteArrayInputStream(sheetBytes), sharedStrings)
+        }
+    }
 
-            outer@ for (r in 1..20) {
+    private fun findTimeColumn(sheet: SheetData, row: Int, groupCol: Int): Int =
+        (groupCol - 1 downTo 1).firstOrNull {
+            sheet.cells[row to it]?.contains("время", ignoreCase = true) == true
+        } ?: -1
+
+    fun parse(xlsxBytes: ByteArray, groupName: String): List<DaySchedule> {
+        for (sheet in readSheets(xlsxBytes)) {
+            for (r in 1..minOf(20, sheet.maxRow)) {
                 for (c in 1..sheet.maxCol) {
                     val v = sheet.cells[r to c]?.trim() ?: continue
                     if (normalizeGroup(v) == normalizeGroup(groupName)) {
-                        targetSheet = sheet
-                        groupCol = c
-                        headerRow = r
-                        for (tc in (c - 1) downTo 1) {
-                            val tv = sheet.cells[r to tc]?.lowercase() ?: continue
-                            if (tv.contains("время")) {
-                                timeCol = tc
-                                break
-                            }
-                        }
-                        break@outer
+                        val timeCol = findTimeColumn(sheet, r, c)
+                        if (timeCol == -1) error("Не найден столбец 'Время' для группы '$groupName'")
+                        return parseGroup(sheet, c, timeCol, r)
                     }
                 }
             }
-            if (targetSheet != null) break
         }
+        error("Группа '$groupName' не найдена в файле расписания")
+    }
 
-        val ws = targetSheet ?: error("Группа '$groupName' не найдена в файле расписания")
-        if (timeCol == -1) error("Не найден столбец 'Время' для группы '$groupName'")
+    /**
+     * All recognizable group columns in a weekly workbook, independent of the user's group.
+     * Each sheet is decoded once; time/day/week/subgroup interpretation matches personal schedules.
+     */
+    fun parseAllGroups(xlsxBytes: ByteArray): Map<String, List<DaySchedule>> {
+        val results = linkedMapOf<String, List<DaySchedule>>()
+        for (sheet in readSheets(xlsxBytes)) {
+            for (row in 1..minOf(20, sheet.maxRow)) {
+                if ((1..sheet.maxCol).none { sheet.cells[row to it]?.contains("время", true) == true }) continue
+                for (col in 1..sheet.maxCol) {
+                    val label = sheet.cells[row to col]?.trim().orEmpty().replace(Regex("""\s+"""), " ")
+                    // Group identifiers have a letter prefix, a dash and a two-digit admission year.
+                    if (!Regex("""(?iu)^[а-яёa-z].*[-–—]\s*\d{2}(?:[-–—\s(]|$).*""").matches(label)) continue
+                    val timeCol = findTimeColumn(sheet, row, col)
+                    if (timeCol < 1 || results.keys.any { normalizeGroup(it) == normalizeGroup(label) }) continue
+                    val days = parseGroup(sheet, col, timeCol, row)
+                    if (days.any { it.slots.isNotEmpty() }) results[label] = days
+                }
+            }
+        }
+        return results
+    }
 
+    private fun parseGroup(ws: SheetData, groupCol: Int, timeCol: Int, headerRow: Int): List<DaySchedule> {
         val mergedLookup = mutableMapOf<Pair<Int, Int>, Pair<MergeRange, String>>()
         for (m in ws.merges) {
             val topVal = ws.cells[m.minR to m.minC].orEmpty()
@@ -90,14 +104,14 @@ object XlsxScheduleParser {
         }
 
         val daysSet = setOf("ПОНЕДЕЛЬНИК", "ВТОРНИК", "СРЕДА", "ЧЕТВЕРГ", "ПЯТНИЦА", "СУББОТА")
-        val timeRegex = Regex("""\d{2}\.\d{2}\s*-\s*\d{2}\.\d{2}""")
+        val timeRegex = Regex("""\d{1,2}[.:]\d{2}\s*[-–—]\s*\d{1,2}[.:]\d{2}""")
         val result = mutableListOf<DaySchedule>()
         var currentDay: String? = null
         var currentSlots = mutableListOf<TimeSlot>()
 
         var r = headerRow + 1
         while (r <= ws.maxRow) {
-            val gVal = ws.cells[r to groupCol]?.trim()?.uppercase()
+            val gVal = getCell(r, groupCol).first.trim().uppercase()
             if (gVal in daysSet) {
                 if (currentDay != null) {
                     result.add(DaySchedule(currentDay, currentSlots))

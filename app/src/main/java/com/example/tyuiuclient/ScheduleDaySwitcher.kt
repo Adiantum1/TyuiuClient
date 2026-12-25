@@ -6,8 +6,7 @@ import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -26,21 +25,26 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import kotlin.math.abs
 import kotlin.math.floor
+import kotlin.math.roundToInt
 
 private data class TabBounds(val left: Float, val width: Float)
 
@@ -60,7 +64,9 @@ fun ScheduleDaySwitcher(
 
     val palette = LocalAppPalette.current
     val scrollState = rememberScrollState()
-    val boundsMap = remember(days.size) { mutableStateMapOf<Int, TabBounds>() }
+    val boundsMap = remember(days) { mutableStateMapOf<Int, TabBounds>() }
+    var viewportWidth by remember { mutableIntStateOf(0) }
+    val darkSurface = MaterialTheme.colorScheme.surface.luminance() <= 0.45f
 
     // Target continuous position synced with HorizontalPager swipe & taps
     val rawPagePos = (pagerState.currentPage + pagerState.currentPageOffsetFraction)
@@ -100,9 +106,11 @@ fun ScheduleDaySwitcher(
     }
 
     // Auto-scroll horizontal strip to keep active day visible
-    LaunchedEffect(pagerState.currentPage, boundsMap.size) {
+    LaunchedEffect(pagerState.currentPage, boundsMap.size, viewportWidth, scrollState.maxValue) {
         val b = boundsMap[pagerState.currentPage] ?: return@LaunchedEffect
-        val targetScroll = (b.left - 180f).toInt().coerceAtLeast(0)
+        if (viewportWidth == 0) return@LaunchedEffect
+        val targetScroll = (b.left + b.width / 2f - viewportWidth / 2f)
+            .roundToInt().coerceIn(0, scrollState.maxValue)
         scrollState.animateScrollTo(targetScroll)
     }
 
@@ -120,17 +128,17 @@ fun ScheduleDaySwitcher(
         )
     }
 
-    Box(
+    SecondaryGlassPanel(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 12.dp, vertical = 6.dp)
-            .clip(RoundedCornerShape(16.dp))
-            .background(Color(0xFF0E141E).copy(alpha = 0.55f))
-            .padding(4.dp)
+            .padding(horizontal = 12.dp, vertical = 6.dp),
+        shape = RoundedCornerShape(18.dp)
     ) {
         Box(
             modifier = Modifier
                 .fillMaxWidth()
+                .padding(4.dp)
+                .onSizeChanged { viewportWidth = it.width }
                 .horizontalScroll(scrollState)
         ) {
             // Sliding glowing carriage ("тележка") + motion trail drawn behind tabs
@@ -142,7 +150,7 @@ fun ScheduleDaySwitcher(
                 val tBounds = interpolateBounds(trailPos.value) ?: cBounds
 
                 val velocityDelta = cBounds.left - tBounds.left
-                val stretch = (abs(velocityDelta) * 0.20f).coerceAtMost(24f)
+                val stretch = (abs(velocityDelta) * 0.12f).coerceAtMost(14f)
                 val pillTop = 2.dp.toPx()
                 val pillHeight = (size.height - 4.dp.toPx()).coerceAtLeast(1f)
                 val corner = CornerRadius(12.dp.toPx(), 12.dp.toPx())
@@ -156,13 +164,13 @@ fun ScheduleDaySwitcher(
                     val trailColors = if (movingRight) {
                         listOf(
                             Color.Transparent,
-                            palette.secondary.copy(alpha = 0.24f),
-                            palette.primary.copy(alpha = 0.36f)
+                            palette.secondary.copy(alpha = 0.12f),
+                            palette.primary.copy(alpha = 0.18f)
                         )
                     } else {
                         listOf(
-                            palette.primary.copy(alpha = 0.36f),
-                            palette.secondary.copy(alpha = 0.24f),
+                            palette.primary.copy(alpha = 0.18f),
+                            palette.secondary.copy(alpha = 0.12f),
                             Color.Transparent
                         )
                     }
@@ -186,8 +194,8 @@ fun ScheduleDaySwitcher(
                 drawCircle(
                     brush = Brush.radialGradient(
                         colors = listOf(
-                            palette.primary.copy(alpha = 0.38f),
-                            palette.secondary.copy(alpha = 0.14f),
+                            palette.primary.copy(alpha = 0.12f),
+                            palette.secondary.copy(alpha = 0.06f),
                             Color.Transparent
                         ),
                         center = center,
@@ -201,8 +209,8 @@ fun ScheduleDaySwitcher(
                 drawRoundRect(
                     brush = Brush.linearGradient(
                         colors = listOf(
-                            palette.primary.copy(alpha = 0.34f),
-                            palette.secondary.copy(alpha = 0.28f)
+                            palette.primary.copy(alpha = 0.22f),
+                            palette.secondary.copy(alpha = 0.14f)
                         ),
                         start = Offset(pillLeft, 0f),
                         end = Offset(pillLeft + pillWidth, size.height)
@@ -222,7 +230,7 @@ fun ScheduleDaySwitcher(
                         endX = barLeft + barWidth
                     ),
                     topLeft = Offset(barLeft, size.height - 3.5.dp.toPx()),
-                    size = Size(barWidth, 2.5.dp.toPx()),
+                    size = Size(barWidth, 1.5.dp.toPx()),
                     cornerRadius = CornerRadius(4f, 4f)
                 )
             }
@@ -234,7 +242,9 @@ fun ScheduleDaySwitcher(
                 days.forEachIndexed { idx, label ->
                     val selected = pagerState.currentPage == idx
                     val textColor by animateColorAsState(
-                        targetValue = if (selected) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+                        targetValue = if (selected) {
+                            if (darkSurface) Color(0xFFF2F7FC) else Color(0xFF17232C)
+                        } else MaterialTheme.colorScheme.onSurfaceVariant,
                         animationSpec = tween(220),
                         label = "day_tab_color"
                     )
@@ -249,10 +259,13 @@ fun ScheduleDaySwitcher(
                                     width = coords.size.width.toFloat()
                                 )
                             }
-                            .clickable(
+                            .selectable(
+                                selected = selected,
                                 interactionSource = remember { MutableInteractionSource() },
-                                indication = null
-                            ) { onSelectDay(idx) }
+                                indication = null,
+                                role = Role.Tab,
+                                onClick = { onSelectDay(idx) }
+                            )
                             .padding(horizontal = 14.dp)
                     ) {
                         Text(

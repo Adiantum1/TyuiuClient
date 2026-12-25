@@ -4,14 +4,12 @@ import android.animation.Animator
 import android.animation.AnimatorListenerAdapter
 import android.animation.AnimatorSet
 import android.animation.ObjectAnimator
-import android.content.ClipData
 import android.view.View
 import android.view.animation.DecelerateInterpolator
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
-import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
@@ -19,6 +17,10 @@ import android.webkit.CookieManager
 import android.webkit.MimeTypeMap
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.webkit.WebChromeClient
+import android.webkit.ValueCallback
+import android.net.Uri
+import android.app.Activity
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
@@ -26,16 +28,21 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.background
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
@@ -45,7 +52,20 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.LocalOffer
+import androidx.compose.material.icons.outlined.LocalOffer
 import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.outlined.Assignment
+import androidx.compose.material.icons.outlined.Description
+import androidx.compose.material.icons.outlined.Forum
+import androidx.compose.material.icons.outlined.HelpOutline
+import androidx.compose.material.icons.outlined.Link
+import androidx.compose.material.icons.outlined.MenuBook
+import androidx.compose.material.icons.outlined.FolderOpen
+import androidx.compose.material.icons.outlined.Sort
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Star
@@ -61,10 +81,20 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
+import androidx.core.view.WindowCompat
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.LinkAnnotation
+import androidx.compose.ui.text.TextLinkStyles
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -98,7 +128,7 @@ import androidx.compose.foundation.verticalScroll
 private enum class Screen {
     LOGIN, DASHBOARD, SCHEDULE, COURSES, COURSE_DETAIL, PORTFOLIO, ATTESTATION,
     ASSIGNMENT_DETAIL, WEBVIEW, GRADES_OVERVIEW, COURSE_GRADES, EVENTS,
-    SETTINGS,
+    SETTINGS, SESSIONS, TEACHERS, PRIVATE_FILES, DOCUMENTS,
 }
 
 private enum class StartupStage {
@@ -217,7 +247,10 @@ fun TyuiuApp(prefs: AppPrefs, cacheFile: File) {
     val accountCache = remember { AccountStateCache() }
 
     // Dialog & sheet state
-    var showLayoutDialog by remember { mutableStateOf(false) }
+    var showLayoutDialog by rememberSaveable { mutableStateOf(false) }
+    var backupBusy by remember { mutableStateOf(false) }
+    var backupMessage by remember { mutableStateOf<String?>(null) }
+    var pendingBackup by remember { mutableStateOf<SettingsBackup?>(null) }
     var showGroupDialog by remember { mutableStateOf(false) }
     var showAccountSwitcher by remember { mutableStateOf(false) }
     var showAddAccountDialog by remember { mutableStateOf(false) }
@@ -233,6 +266,8 @@ fun TyuiuApp(prefs: AppPrefs, cacheFile: File) {
 
     // Background, Parallax & Dynamic Palette state
     var bgMode by remember { mutableIntStateOf(prefs.bgMode) }
+    var themeMode by remember { mutableStateOf(prefs.themeMode) }
+    val darkTheme = themeMode.isDark(isSystemInDarkTheme())
     var customBgUri by remember { mutableStateOf(prefs.customBgUri) }
     var customBgType by remember { mutableStateOf(prefs.customBgType) }
     var particlesOverlayOnCustomBg by remember { mutableStateOf(prefs.particlesOverlayOnCustomBg) }
@@ -336,6 +371,15 @@ fun TyuiuApp(prefs: AppPrefs, cacheFile: File) {
     var customName by remember { mutableStateOf(prefs.customName) }
 
     val currentAccKey = activeAccountId.ifBlank { AppPrefs.normalizeAccountId(login) }
+    val educonStore = remember(currentAccKey) { EduconLocalStore(context, currentAccKey) }
+    val courseClient = remember(currentAccKey) { TyuiuClient() }
+    val privateFilesClient = remember(currentAccKey) { TyuiuClient() }
+    var educonTags by remember(currentAccKey) { mutableStateOf(educonStore.tags()) }
+    fun changeTags(key: String, values: List<String>) {
+        runCatching { educonStore.setTags(key, values) }.onSuccess {
+            educonTags = educonStore.tags()
+        }.onFailure { Toast.makeText(context, "Не удалось сохранить теги", Toast.LENGTH_SHORT).show() }
+    }
     var subgroupFilter by remember(currentAccKey) {
         mutableStateOf(prefs.getSubgroupFilter(currentAccKey))
     }
@@ -351,6 +395,11 @@ fun TyuiuApp(prefs: AppPrefs, cacheFile: File) {
     var selectedCourse by remember { mutableStateOf<CourseItem?>(null) }
     var courseSections by remember { mutableStateOf<List<CourseSection>>(emptyList()) }
     var assignmentDetail by remember { mutableStateOf<AssignmentDetail?>(null) }
+    var selectedActivity by remember { mutableStateOf<CourseActivity?>(null) }
+    var courseGradeItems by remember { mutableStateOf<List<GradeItem>>(emptyList()) }
+    var assignmentSummaries by remember { mutableStateOf<Map<String, AssignmentSummary>>(emptyMap()) }
+    var statusLoading by remember { mutableStateOf(false) }
+    var statusError by remember { mutableStateOf<String?>(null) }
 
     var portfolio by remember { mutableStateOf<PortfolioData?>(null) }
     var portfolioLoading by remember { mutableStateOf(false) }
@@ -369,6 +418,93 @@ fun TyuiuApp(prefs: AppPrefs, cacheFile: File) {
     var hiddenGrades by remember { mutableStateOf(prefs.hiddenGrades) }
     var hiddenEvents by remember { mutableStateOf(prefs.hiddenEvents) }
     var recentCourseIds by remember { mutableStateOf(prefs.getRecentCourseIds()) }
+
+    val exportBackupLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
+        if (uri != null) {
+            backupBusy = true
+            backupMessage = null
+            scope.launch {
+                try {
+                    withContext(Dispatchers.IO) {
+                        val raw = SettingsBackupCodec.encode(prefs.captureSettingsBackup(currentAccKey, educonStore))
+                        context.contentResolver.openOutputStream(uri, "wt")?.use { output ->
+                            output.write(raw.toByteArray(Charsets.UTF_8))
+                        } ?: error("Не удалось открыть файл")
+                    }
+                    backupMessage = "Резервная копия сохранена. Этот .json можно восстановить после переустановки."
+                } catch (_: Exception) {
+                    backupMessage = "Не удалось сохранить файл. Выберите другое расположение."
+                } finally {
+                    backupBusy = false
+                }
+            }
+        }
+    }
+
+    val importBackupLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            backupBusy = true
+            backupMessage = null
+            pendingBackup = null
+            scope.launch {
+                try {
+                    // Parse and validate the entire file before asking to apply it.
+                    pendingBackup = withContext(Dispatchers.IO) {
+                        context.contentResolver.openInputStream(uri)?.use { SettingsBackupCodec.read(it) }
+                            ?: error("Не удалось открыть файл")
+                    }
+                } catch (_: Exception) {
+                    backupMessage = "Не удалось прочитать резервную копию. Нужен корректный JSON ТИУ не более 2 МБ. Настройки не изменены."
+                } finally {
+                    backupBusy = false
+                }
+            }
+        }
+    }
+
+    fun applyImportedSettings(backup: SettingsBackup) {
+        val accountId = currentAccKey
+        backupBusy = true
+        backupMessage = null
+        scope.launch {
+            try {
+                withContext(Dispatchers.IO) {
+                    val account = backup.account?.takeIf { it.matches(accountId) && prefs.activeAccountId == accountId }
+                    val oldTags = if (account?.tags != null) educonStore.tags() else null
+                    val oldSort = if (account?.sort != null) educonStore.allSorts() else null
+                    if (account != null) educonStore.applyPortableMetadata(account.tags, account.sort)
+                    try {
+                        prefs.applySettingsBackup(backup, if (prefs.activeAccountId == accountId) accountId else "")
+                    } catch (e: Exception) {
+                        if (account != null) runCatching { educonStore.applyPortableMetadata(oldTags, oldSort) }
+                        throw e
+                    }
+                }
+                tiles = prefs.getTiles()
+                hiddenCourses = prefs.hiddenCourses
+                hiddenGrades = prefs.hiddenGrades
+                hiddenEvents = prefs.hiddenEvents
+                subgroupFilter = prefs.getSubgroupFilter(currentAccKey)
+                educonTags = educonStore.tags()
+                bgMode = prefs.bgMode
+                themeMode = prefs.themeMode
+                particlesOverlayOnCustomBg = prefs.particlesOverlayOnCustomBg
+                parallaxEnabled = prefs.parallaxEnabled
+                splashesEnabled = prefs.splashesEnabled
+                useAutoPalette = prefs.useAutoPalette
+                manualPrimary = Color(prefs.manualPrimaryColor)
+                manualSecondary = Color(prefs.manualSecondaryColor)
+                pendingBackup = null
+                backupMessage = if (backup.account != null && !backup.account.matches(accountId))
+                    "Интерфейс восстановлен. Данные другого аккаунта не перенесены."
+                else "Настройки восстановлены из файла."
+            } catch (_: Exception) {
+                backupMessage = "Не удалось записать настройки."
+            } finally {
+                backupBusy = false
+            }
+        }
+    }
 
     fun activeCacheFile(): File {
         val accFile = scheduleCacheFileForAccount(context, activeAccountId)
@@ -412,6 +548,19 @@ fun TyuiuApp(prefs: AppPrefs, cacheFile: File) {
         client.switchAccount(target.login)
         prefs.applyAccountToActivePrefs(target)
         savedAccounts = prefs.getSavedAccounts()
+        recentCourseIds = prefs.getRecentCourseIds()
+        hiddenCourses = prefs.hiddenCourses
+        hiddenGrades = prefs.hiddenGrades
+        hiddenEvents = prefs.hiddenEvents
+        selectedCourse = null
+        selectedActivity = null
+        courseSections = emptyList()
+        courseGradeItems = emptyList()
+        assignmentSummaries = emptyMap()
+        assignmentDetail = null
+        statusLoading = false
+        statusError = null
+        isLoading = false
 
         // 3. Restore cached state instantly
         val cached = accountCache.get(target.id)
@@ -446,9 +595,7 @@ fun TyuiuApp(prefs: AppPrefs, cacheFile: File) {
             }
         }
 
-        if (currentScreen == Screen.LOGIN) {
-            currentScreen = Screen.DASHBOARD
-        }
+        currentScreen = Screen.DASHBOARD
         Toast.makeText(context, "Аккаунт: ${target.displayTitle}", Toast.LENGTH_SHORT).show()
     }
 
@@ -520,6 +667,10 @@ fun TyuiuApp(prefs: AppPrefs, cacheFile: File) {
         fullName = ""
         customName = ""
         activeAccountId = ""
+        hiddenCourses = emptySet()
+        hiddenGrades = emptySet()
+        hiddenEvents = emptySet()
+        recentCourseIds = emptyList()
         schedule = emptyList()
         scheduleDiff = null
         courses = emptyList()
@@ -528,7 +679,14 @@ fun TyuiuApp(prefs: AppPrefs, cacheFile: File) {
         upcomingEvents = emptyList()
         portfolio = null
         selectedCourse = null
+        selectedActivity = null
         selectedGradeCourse = null
+        courseSections = emptyList()
+        courseGradeItems = emptyList()
+        assignmentSummaries = emptyMap()
+        assignmentDetail = null
+        statusLoading = false
+        statusError = null
         errorText = null
         portfolioError = null
         startupStage = StartupStage.CONTENT
@@ -577,6 +735,17 @@ fun TyuiuApp(prefs: AppPrefs, cacheFile: File) {
                     )
                 }
             }
+        }
+    }
+
+    LaunchedEffect(currentAccKey) {
+        if (currentAccKey.isNotBlank() && prefs.isLoggedIn) {
+            val cached = withContext(Dispatchers.IO) {
+                Triple(educonStore.courses(), educonStore.gradeOverview(), educonStore.events())
+            }
+            if (courses.isEmpty()) courses = cached.first
+            if (gradesOverview.isEmpty()) gradesOverview = cached.second
+            if (upcomingEvents.isEmpty()) upcomingEvents = cached.third
         }
     }
 
@@ -634,6 +803,10 @@ fun TyuiuApp(prefs: AppPrefs, cacheFile: File) {
                 )
                 prefs.applyAccountToActivePrefs(savedAcc)
                 savedAccounts = prefs.getSavedAccounts()
+                hiddenCourses = prefs.hiddenCourses
+                hiddenGrades = prefs.hiddenGrades
+                hiddenEvents = prefs.hiddenEvents
+                recentCourseIds = prefs.getRecentCourseIds()
 
                 if (schedule.isNotEmpty() && resolvedGroup.equals(previousGroup, ignoreCase = true)) {
                     val diff = ScheduleDiffEngine.compute(schedule, parsed)
@@ -701,10 +874,15 @@ fun TyuiuApp(prefs: AppPrefs, cacheFile: File) {
         errorText = null
         scope.launch {
             try {
-                courses = withContext(Dispatchers.IO) {
-                    client.fetchCourses(login.trim(), password)
+                val requestedLogin = login.trim()
+                val requestedPassword = password
+                val loaded = withContext(Dispatchers.IO) {
+                    courseClient.fetchCourses(requestedLogin, requestedPassword).also { runCatching { educonStore.saveCourses(it) } }
                 }
-                snapshotCurrentAccount()
+                if (login.trim() == requestedLogin) {
+                    courses = loaded
+                    snapshotCurrentAccount()
+                }
             } catch (e: Exception) {
                 errorText = e.message ?: "Не удалось загрузить курсы"
             } finally {
@@ -718,10 +896,15 @@ fun TyuiuApp(prefs: AppPrefs, cacheFile: File) {
         errorText = null
         scope.launch {
             try {
-                gradesOverview = withContext(Dispatchers.IO) {
-                    client.fetchGradesOverview(login.trim(), password)
+                val requestedLogin = login.trim()
+                val requestedPassword = password
+                val loaded = withContext(Dispatchers.IO) {
+                    courseClient.fetchGradesOverview(requestedLogin, requestedPassword).also { runCatching { educonStore.saveGradeOverview(it) } }
                 }
-                snapshotCurrentAccount()
+                if (login.trim() == requestedLogin) {
+                    gradesOverview = loaded
+                    snapshotCurrentAccount()
+                }
             } catch (e: Exception) {
                 errorText = e.message ?: "Не удалось загрузить оценки"
             } finally {
@@ -754,10 +937,15 @@ fun TyuiuApp(prefs: AppPrefs, cacheFile: File) {
         errorText = null
         scope.launch {
             try {
-                upcomingEvents = withContext(Dispatchers.IO) {
-                    client.fetchUpcomingEvents(login.trim(), password)
+                val requestedLogin = login.trim()
+                val requestedPassword = password
+                val loaded = withContext(Dispatchers.IO) {
+                    courseClient.fetchUpcomingEvents(requestedLogin, requestedPassword).also { runCatching { educonStore.saveEvents(it) } }
                 }
-                snapshotCurrentAccount()
+                if (login.trim() == requestedLogin) {
+                    upcomingEvents = loaded
+                    snapshotCurrentAccount()
+                }
             } catch (e: Exception) {
                 errorText = e.message ?: "Не удалось загрузить события"
             } finally {
@@ -769,20 +957,103 @@ fun TyuiuApp(prefs: AppPrefs, cacheFile: File) {
     fun openCourse(course: CourseItem) {
         prefs.recordRecentCourse(course.id)
         recentCourseIds = prefs.getRecentCourseIds()
+        val account = currentAccKey
+        val reqLogin = login.trim()
+        val reqPassword = password
+        val sameCourse = selectedCourse?.id == course.id
         selectedCourse = course
-        courseSections = emptyList()
+        if (!sameCourse) {
+            courseSections = educonStore.sections(course.id)
+            courseGradeItems = emptyList()
+            assignmentSummaries = emptyMap()
+        }
         currentScreen = Screen.COURSE_DETAIL
         isLoading = true
+        statusLoading = false
+        statusError = null
         errorText = null
         scope.launch {
             try {
-                courseSections = withContext(Dispatchers.IO) {
-                    client.fetchCourseContent(login.trim(), password, course.url)
+                val sections = withContext(Dispatchers.IO) {
+                    courseClient.fetchCourseContent(reqLogin, reqPassword, course.url)
+                        .also { runCatching { educonStore.saveSections(course.id, it) } }
                 }
+                if (activeAccountId != account || selectedCourse?.id != course.id) return@launch
+                courseSections = sections
             } catch (e: Exception) {
-                errorText = e.message ?: "Не удалось загрузить курс"
+                if (activeAccountId == account && selectedCourse?.id == course.id)
+                    errorText = e.message ?: "Не удалось загрузить курс"
             } finally {
-                isLoading = false
+                if (activeAccountId == account && selectedCourse?.id == course.id) isLoading = false
+            }
+            if (activeAccountId == account && selectedCourse?.id == course.id) {
+                statusLoading = true
+                try {
+                    val grades = withContext(Dispatchers.IO) {
+                        courseClient.fetchCourseGrades(reqLogin, reqPassword, "https://educon2.tyuiu.ru/grade/report/user/index.php?id=${course.id}")
+                    }
+                    if (activeAccountId == account && selectedCourse?.id == course.id) courseGradeItems = grades
+                } catch (e: Exception) {
+                    if (activeAccountId == account && selectedCourse?.id == course.id) statusError = "Баллы недоступны"
+                } finally {
+                    if (activeAccountId == account && selectedCourse?.id == course.id) statusLoading = false
+                }
+            }
+        }
+    }
+
+    fun checkCourseAssignments() {
+        val course = selectedCourse ?: return
+        val account = currentAccKey
+        val reqLogin = login.trim()
+        val reqPassword = password
+        val assignments = courseSections.flatMap { it.activities }.filter { it.url.contains("/mod/assign/") }.distinctBy { it.url }
+        statusLoading = true
+        statusError = null
+        scope.launch {
+            var failures = 0
+            try {
+                val grades = runCatching {
+                    withContext(Dispatchers.IO) {
+                        courseClient.fetchCourseGrades(reqLogin, reqPassword, "https://educon2.tyuiu.ru/grade/report/user/index.php?id=${course.id}")
+                    }
+                }.getOrNull()
+                if (activeAccountId != account || selectedCourse?.id != course.id) return@launch
+                if (grades != null) courseGradeItems = grades
+                for (act in assignments) {
+                    if (activeAccountId != account || selectedCourse?.id != course.id || currentScreen != Screen.COURSE_DETAIL) return@launch
+                    val detail = runCatching {
+                        withContext(Dispatchers.IO) { courseClient.fetchAssignmentDetail(reqLogin, reqPassword, act.url) }
+                    }.getOrNull()
+                    if (activeAccountId != account || selectedCourse?.id != course.id) return@launch
+                    if (detail != null) assignmentSummaries = assignmentSummaries + (act.url to detail.summary)
+                    else failures++
+                }
+                if (grades == null || failures > 0) statusError = "Часть данных недоступна. Повторите позже."
+            } finally {
+                if (activeAccountId == account && selectedCourse?.id == course.id) statusLoading = false
+            }
+        }
+    }
+
+    fun openResource(url: String, title: String, expectedFileName: String? = null) {
+        val account = currentAccKey
+        val reqLogin = login.trim()
+        val reqPassword = password
+        isLoading = true
+        scope.launch {
+            try {
+                val file = withContext(Dispatchers.IO) {
+                    SavedDocumentStore.find(context, account, url)
+                        ?: courseClient.downloadResourceFile(reqLogin, reqPassword, url).let { (name, bytes) ->
+                            SavedDocumentStore.save(context, account, url, title, expectedFileName?.takeIf(String::isNotBlank) ?: name, bytes)
+                        }
+                }
+                if (activeAccountId == account) openSavedDocument(context, file)
+            } catch (e: Exception) {
+                if (activeAccountId == account) Toast.makeText(context, e.message ?: "Не удалось открыть файл", Toast.LENGTH_LONG).show()
+            } finally {
+                if (activeAccountId == account) isLoading = false
             }
         }
     }
@@ -790,58 +1061,32 @@ fun TyuiuApp(prefs: AppPrefs, cacheFile: File) {
     fun openActivity(act: CourseActivity) {
         when {
             act.url.contains("/mod/assign/") -> {
+                val account = currentAccKey
+                val reqLogin = login.trim()
+                val reqPassword = password
+                selectedActivity = act
                 assignmentDetail = null
                 currentScreen = Screen.ASSIGNMENT_DETAIL
                 isLoading = true
                 errorText = null
                 scope.launch {
                     try {
-                        assignmentDetail = withContext(Dispatchers.IO) {
-                            client.fetchAssignmentDetail(login.trim(), password, act.url)
+                        val detail = withContext(Dispatchers.IO) { courseClient.fetchAssignmentDetail(reqLogin, reqPassword, act.url) }
+                        if (activeAccountId == account && selectedActivity?.url == act.url) {
+                            assignmentSummaries = assignmentSummaries + (act.url to detail.summary)
+                            assignmentDetail = detail.copy(summary = AssignmentInfoParser.merge(
+                                AssignmentInfoParser.forActivity(act, courseGradeItems), detail.summary
+                            ))
                         }
                     } catch (e: Exception) {
-                        errorText = e.message ?: "Не удалось загрузить задание"
+                        if (activeAccountId == account && selectedActivity?.url == act.url)
+                            errorText = e.message ?: "Не удалось загрузить задание"
                     } finally {
-                        isLoading = false
+                        if (activeAccountId == account && selectedActivity?.url == act.url) isLoading = false
                     }
                 }
             }
-
-            act.url.contains("/mod/resource/") -> {
-                isLoading = true
-                scope.launch {
-                    try {
-                        val (fileName, bytes) = withContext(Dispatchers.IO) {
-                            client.downloadResourceFile(login.trim(), password, act.url)
-                        }
-                        val file = withContext(Dispatchers.IO) {
-                            val dir = File(context.cacheDir, "downloads").apply { mkdirs() }
-                            File(dir, fileName).apply { writeBytes(bytes) }
-                        }
-                        val uri = FileProvider.getUriForFile(
-                            context,
-                            "${context.packageName}.fileprovider",
-                            file
-                        )
-                        val ext = file.extension.lowercase()
-                        val mime = MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext) ?: "*/*"
-                        val intent = Intent(Intent.ACTION_VIEW).apply {
-                            setDataAndType(uri, mime)
-                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                        }
-                        context.startActivity(Intent.createChooser(intent, "Открыть файл"))
-                    } catch (e: Exception) {
-                        Toast.makeText(
-                            context,
-                            e.message ?: "Не удалось открыть файл",
-                            Toast.LENGTH_LONG
-                        ).show()
-                    } finally {
-                        isLoading = false
-                    }
-                }
-            }
-
+            act.url.contains("/mod/resource/") -> openResource(act.url, act.title)
             else -> {
                 webViewTitle = act.title
                 webViewUrl = act.url
@@ -849,6 +1094,11 @@ fun TyuiuApp(prefs: AppPrefs, cacheFile: File) {
                 currentScreen = Screen.WEBVIEW
             }
         }
+    }
+
+    fun closeWebView() {
+        if (webViewReturnScreen == Screen.ASSIGNMENT_DETAIL) selectedActivity?.let { openActivity(it) }
+        else currentScreen = webViewReturnScreen
     }
 
     BackHandler(enabled = currentScreen != Screen.LOGIN && currentScreen != Screen.DASHBOARD) {
@@ -861,7 +1111,32 @@ fun TyuiuApp(prefs: AppPrefs, cacheFile: File) {
         }
     }
 
-    TechTheme(palette = activePalette) {
+    // Only the dashboard's visible glass tiles need a recorded backdrop. Other screens
+    // continue drawing the existing background directly, including native video surfaces.
+    val dashboardBackdrop = if (
+        currentScreen == Screen.DASHBOARD && startupStage == StartupStage.CONTENT &&
+        tiles.isNotEmpty() && dashboardBackdropSupported(bgMode, customBgType)
+    ) rememberDashboardBackdrop() else null
+    val secondaryBackdrop = if (
+        startupStage == StartupStage.CONTENT &&
+        currentScreen !in setOf(Screen.DASHBOARD, Screen.LOGIN, Screen.WEBVIEW) &&
+        dashboardBackdropSupported(bgMode, customBgType)
+    ) rememberSecondaryBackdrop() else null
+
+    val dotJellyInput = if (bgMode == 1) remember { DotJellyInput() } else null
+    val treeController = remember(context.applicationContext) { TreeSimulationController(context) }
+
+    val view = LocalView.current
+    // The existing intro and welcome overlays stay dark, so use light icons there.
+    val lightSystemBars = !darkTheme && startupStage == StartupStage.CONTENT
+    LaunchedEffect(view, lightSystemBars) {
+        val activity = context as? Activity ?: return@LaunchedEffect
+        WindowCompat.getInsetsController(activity.window, view).apply {
+            isAppearanceLightStatusBars = lightSystemBars
+            isAppearanceLightNavigationBars = lightSystemBars
+        }
+    }
+    TechTheme(palette = activePalette, darkTheme = darkTheme) {
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -871,13 +1146,17 @@ fun TyuiuApp(prefs: AppPrefs, cacheFile: File) {
                     scaleX = 0.97f + 0.03f * p
                     scaleY = 0.97f + 0.03f * p
                 }
+                .then(if (dotJellyInput != null) Modifier.observeDotJellyTouches(dotJellyInput) else Modifier)
         ) {
             AppBackgroundHost(
                 bgMode = bgMode,
                 customBgUri = customBgUri,
                 customBgType = customBgType,
                 particlesOverlayOnCustomBg = particlesOverlayOnCustomBg,
-                parallaxTilt = parallaxTilt
+                parallaxTilt = parallaxTilt,
+                dotJellyInput = dotJellyInput,
+                treeController = treeController,
+                modifier = dashboardBackdrop?.capture() ?: secondaryBackdrop?.capture() ?: Modifier
             )
 
             if (showAccountSwitcher) {
@@ -967,57 +1246,71 @@ fun TyuiuApp(prefs: AppPrefs, cacheFile: File) {
             }
 
             if (showLayoutDialog) {
-                var draft by remember(tiles, hiddenCourses, hiddenGrades, hiddenEvents) {
-                    mutableStateOf(prefs.exportLayoutJson())
-                }
+                val preview = pendingBackup
                 AlertDialog(
-                    onDismissRequest = { showLayoutDialog = false },
-                    title = { Text("Раскладка") },
+                    onDismissRequest = {
+                        if (!backupBusy) {
+                            showLayoutDialog = false
+                            pendingBackup = null
+                        }
+                    },
+                    title = { Text("Резервная копия интерфейса") },
                     text = {
-                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                            Text(
-                                "Порядок плиток и скрытые элементы уже сохраняются при обновлении. Код нужен только для переноса.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                            OutlinedTextField(
-                                value = draft,
-                                onValueChange = { draft = it },
-                                minLines = 3,
-                                maxLines = 6,
-                                modifier = Modifier.fillMaxWidth()
-                            )
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                OutlinedButton(
-                                    onClick = {
-                                        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                                        cm.setPrimaryClip(ClipData.newPlainText("tyuiu_layout", prefs.exportLayoutJson()))
-                                        Toast.makeText(context, "Скопировано", Toast.LENGTH_SHORT).show()
-                                    }
-                                ) { Text("Копировать") }
+                        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            if (preview == null) {
+                                Text(
+                                    "Сохраните настройки в файл .json. После переустановки выберите этот файл, чтобы восстановить интерфейс.",
+                                    style = MaterialTheme.typography.bodyMedium
+                                )
+                                Text(
+                                    "В копию входят плитки, встроенный фон, цвета и анимации, а также теги, сортировка и скрытые элементы текущего аккаунта. Пароли, учебные данные, аватар и сами документы не копируются.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Button(enabled = !backupBusy, onClick = {
+                                    backupMessage = null
+                                    exportBackupLauncher.launch("TyuiuClient-settings-${LocalDate.now()}.json")
+                                }, modifier = Modifier.fillMaxWidth()) { Text("Сохранить в .json") }
+                                OutlinedButton(enabled = !backupBusy, onClick = {
+                                    backupMessage = null
+                                    importBackupLauncher.launch(arrayOf("application/json", "text/plain", "application/octet-stream"))
+                                }, modifier = Modifier.fillMaxWidth()) { Text("Восстановить из .json") }
+                            } else {
+                                Text("Проверка файла пройдена. Плиток в копии: ${preview.tiles.size}.",
+                                    style = MaterialTheme.typography.bodyMedium)
+                                Text(
+                                    when {
+                                        preview.legacy -> "Старый формат: будут перенесены плитки и скрытые элементы текущего аккаунта."
+                                        preview.account != null && !preview.account.matches(currentAccKey) ->
+                                            "Копия создана в другом аккаунте. Будут восстановлены только общие настройки интерфейса."
+                                        preview.account != null -> "Настройки интерфейса и персональные метки этого аккаунта будут заменены данными из файла."
+                                        else -> "Будут заменены только общие настройки интерфейса."
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
                                 Button(
-                                    onClick = {
-                                        if (prefs.importLayoutJson(draft)) {
-                                            tiles = prefs.getTiles()
-                                            hiddenCourses = prefs.hiddenCourses
-                                            hiddenGrades = prefs.hiddenGrades
-                                            hiddenEvents = prefs.hiddenEvents
-                                            showLayoutDialog = false
-                                            Toast.makeText(context, "Применено", Toast.LENGTH_SHORT).show()
-                                        } else {
-                                            Toast.makeText(context, "Битый формат", Toast.LENGTH_SHORT).show()
-                                        }
-                                    }
-                                ) { Text("Импорт") }
+                                    enabled = !backupBusy, modifier = Modifier.fillMaxWidth(),
+                                    onClick = { applyImportedSettings(preview) }
+                                ) { Text("Применить настройки") }
+                                OutlinedButton(
+                                    enabled = !backupBusy, modifier = Modifier.fillMaxWidth(),
+                                    onClick = { pendingBackup = null; backupMessage = null }
+                                ) { Text("Отмена") }
                             }
+                            if (backupBusy) LinearProgressIndicator(Modifier.fillMaxWidth())
+                            backupMessage?.let { message -> Text(message, style = MaterialTheme.typography.bodySmall) }
                         }
                     },
                     confirmButton = {
-                        TextButton(onClick = { showLayoutDialog = false }) { Text("Закрыть") }
+                        TextButton(enabled = !backupBusy, onClick = {
+                            pendingBackup = null
+                            showLayoutDialog = false
+                        }) { Text("Закрыть") }
                     }
                 )
             }
-
+            CompositionLocalProvider(LocalSecondaryBackdrop provides secondaryBackdrop) {
             if (!startupStage.isIntro) when (currentScreen) {
                 Screen.SETTINGS -> SettingsScreen(
                     activeAccountId = activeAccountId.ifBlank { AppPrefs.normalizeAccountId(login) },
@@ -1076,15 +1369,21 @@ fun TyuiuApp(prefs: AppPrefs, cacheFile: File) {
                     },
                     onEditGroup = { showGroupDialog = true },
                     onSelectBgMode = { mode ->
+                        if (bgMode == 3 && mode != 3) treeController.saveNow()
                         bgMode = mode
                         prefs.bgMode = mode
                     },
+                    themeMode = themeMode,
+                    onThemeModeChange = { mode -> themeMode = mode; prefs.themeMode = mode },
+                    onExportTreeGenome = { treeController.export() },
+                    onResetTreeSimulation = { treeController.reset() },
                     onPickCustomBgUri = { uri ->
                         scope.launch {
                             val persisted = persistCustomBackgroundMedia(context, uri)
                             if (persisted != null) {
                                 customBgUri = persisted.first
                                 customBgType = persisted.second
+                                if (bgMode == 3) treeController.saveNow()
                                 bgMode = 4
                                 prefs.customBgUri = persisted.first
                                 prefs.customBgType = persisted.second
@@ -1130,7 +1429,11 @@ fun TyuiuApp(prefs: AppPrefs, cacheFile: File) {
                         prefs.manualSecondaryColor = color.toArgb()
                     },
                     onOpenAccounts = { showAccountSwitcher = true },
-                    onOpenLayout = { showLayoutDialog = true },
+                    onOpenLayout = {
+                        pendingBackup = null
+                        backupMessage = null
+                        showLayoutDialog = true
+                    },
                     onLogout = { performLogout() }
                 )
 
@@ -1186,6 +1489,7 @@ fun TyuiuApp(prefs: AppPrefs, cacheFile: File) {
                     group = group,
                     tiles = tiles,
                     bgMode = bgMode,
+                    backdrop = dashboardBackdrop,
                     parallaxTilt = parallaxTilt,
                     savedAccountsCount = savedAccounts.size,
                     onTilesChange = { newTiles ->
@@ -1212,6 +1516,10 @@ fun TyuiuApp(prefs: AppPrefs, cacheFile: File) {
                                 if (portfolio == null) loadPortfolio()
                             }
                             TileType.ATTESTATION -> currentScreen = Screen.ATTESTATION
+                            TileType.SESSIONS -> currentScreen = Screen.SESSIONS
+                            TileType.TEACHERS -> currentScreen = Screen.TEACHERS
+                            TileType.PRIVATE_FILES -> currentScreen = Screen.PRIVATE_FILES
+                            TileType.DOCUMENTS -> currentScreen = Screen.DOCUMENTS
                         }
                     }
                 )
@@ -1235,8 +1543,33 @@ fun TyuiuApp(prefs: AppPrefs, cacheFile: File) {
                     onBack = { currentScreen = Screen.DASHBOARD },
                     onRefresh = { refreshSchedule() }
                 )
+                Screen.SESSIONS -> SessionScheduleScreen(
+                    client = courseClient, login = login, password = password,
+                    onBack = { currentScreen = Screen.DASHBOARD },
+                    onOpenResource = { url -> openResource(url, "Расписание сессии") }
+                )
+                Screen.TEACHERS -> TeacherSearchScreen(
+                    client = courseClient, login = login, password = password,
+                    onBack = { currentScreen = Screen.DASHBOARD }
+                )
+                Screen.PRIVATE_FILES -> PrivateFilesScreen(
+                    client = privateFilesClient, login = login, password = password,
+                    accountId = currentAccKey, bgMode = bgMode,
+                    onBack = { currentScreen = Screen.DASHBOARD },
+                    onManage = {
+                        webViewTitle = "Личные файлы Educon"
+                        webViewUrl = PRIVATE_FILES_URL
+                        webViewReturnScreen = Screen.PRIVATE_FILES
+                        currentScreen = Screen.WEBVIEW
+                    }
+                )
+                Screen.DOCUMENTS -> SavedDocumentsScreen(
+                    accountId = currentAccKey, bgMode = bgMode, onBack = { currentScreen = Screen.DASHBOARD }
+                )
                 Screen.COURSES -> CoursesScreen(
                     courses = courses,
+                    tags = educonTags,
+                    onChangeTags = ::changeTags,
                     schedule = schedule,
                     recentCourseIds = recentCourseIds,
                     hiddenIds = hiddenCourses,
@@ -1251,34 +1584,83 @@ fun TyuiuApp(prefs: AppPrefs, cacheFile: File) {
                     onOpenCourse = { openCourse(it) }
                 )
 
-                Screen.COURSE_DETAIL -> CourseDetailScreen(
-                    course = selectedCourse,
-                    sections = courseSections,
-                    isLoading = isLoading,
-                    errorText = errorText,
-                    onBack = { currentScreen = Screen.COURSES },
-                    onRefresh = { selectedCourse?.let { openCourse(it) } },
-                    onOpenActivity = { openActivity(it) }
-                )
+                Screen.COURSE_DETAIL -> key(currentAccKey, selectedCourse?.id) {
+                    CourseDetailScreen(
+                        course = selectedCourse,
+                        sections = courseSections,
+                        store = educonStore,
+                        tags = educonTags,
+                        onChangeTags = ::changeTags,
+                        grades = courseGradeItems,
+                        summaries = assignmentSummaries,
+                        statusLoading = statusLoading,
+                        statusError = statusError,
+                        onCheckStatuses = ::checkCourseAssignments,
+                        isLoading = isLoading,
+                        errorText = errorText,
+                        onBack = { currentScreen = Screen.COURSES },
+                        onRefresh = { selectedCourse?.let { openCourse(it) } },
+                        onOpenActivity = { openActivity(it) }
+                    )
+                }
 
                 Screen.ASSIGNMENT_DETAIL -> AssignmentDetailScreen(
-                    detail = assignmentDetail,
+                    detail = assignmentDetail?.let { detail ->
+                        detail.copy(summary = AssignmentInfoParser.merge(
+                            selectedActivity?.let { AssignmentInfoParser.forActivity(it, courseGradeItems) }, detail.summary))
+                    },
                     isLoading = isLoading,
                     errorText = errorText,
                     onBack = { currentScreen = Screen.COURSE_DETAIL },
+                    onRetry = { selectedActivity?.let { openActivity(it) } },
+                    submissionAccountId = currentAccKey,
+                    onDownloadSubmission = { link ->
+                        val account = currentAccKey
+                        val reqLogin = login.trim()
+                        val reqPassword = password
+                        val sourceKey = submissionFileKey(link)
+                        withContext(Dispatchers.IO) {
+                            SavedDocumentStore.find(context, account, sourceKey)
+                                ?: courseClient.downloadResourceFile(reqLogin, reqPassword, link.url).let { (name, bytes) ->
+                                    SavedDocumentStore.save(context, account, sourceKey,
+                                        link.fileName ?: link.label, link.fileName ?: name, bytes)
+                                }
+                        }
+                    },
                     onOpenWebView = { url, title ->
                         webViewTitle = title
                         webViewUrl = url
                         webViewReturnScreen = Screen.ASSIGNMENT_DETAIL
                         currentScreen = Screen.WEBVIEW
+                    },
+                    onOpenDescriptionLink = { link ->
+                        when (link.kind) {
+                            AssignmentLinkKind.FILE -> openResource(link.url, link.label, link.fileName)
+                            AssignmentLinkKind.EDUCON_PAGE -> {
+                                webViewTitle = link.label
+                                webViewUrl = link.url
+                                webViewReturnScreen = Screen.ASSIGNMENT_DETAIL
+                                currentScreen = Screen.WEBVIEW
+                            }
+                            AssignmentLinkKind.WEB -> {
+                                // External links use the system browser, not the logged-in
+                                // Educon HTTP client or its authenticated WebView.
+                                runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(link.url))) }
+                                    .onFailure { Toast.makeText(context, "Не удалось открыть ссылку", Toast.LENGTH_SHORT).show() }
+                            }
+                        }
                     }
                 )
 
                 Screen.WEBVIEW -> InAppWebViewScreen(
                     title = webViewTitle,
                     url = webViewUrl,
-                    cookies = client.getCookiesForUrl(webViewUrl),
-                    onBack = { currentScreen = webViewReturnScreen }
+                    cookies = when (webViewReturnScreen) {
+                        Screen.PRIVATE_FILES -> privateFilesClient.getCookiesForUrl(webViewUrl)
+                        Screen.COURSE_DETAIL, Screen.ASSIGNMENT_DETAIL, Screen.EVENTS -> courseClient.getCookiesForUrl(webViewUrl)
+                        else -> client.getCookiesForUrl(webViewUrl)
+                    },
+                    onBack = ::closeWebView
                 )
 
                 Screen.GRADES_OVERVIEW -> GradesOverviewScreen(
@@ -1323,7 +1705,14 @@ fun TyuiuApp(prefs: AppPrefs, cacheFile: File) {
                     }
                 )
             }
+            }
 
+            // System icons sit over narrow local strips, not the wallpaper/capture itself.
+            if (lightSystemBars) {
+                val bar = MaterialTheme.colorScheme.surface.copy(alpha = 0.95f)
+                Box(Modifier.align(Alignment.TopCenter).fillMaxWidth().windowInsetsTopHeight(WindowInsets.statusBars).background(bar))
+                Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().windowInsetsBottomHeight(WindowInsets.navigationBars).background(bar))
+            }
             if (startupStage == StartupStage.WELCOME) {
                 WelcomeScreen(
                     displayName = resolveGreetingName(customName, fullName),
@@ -1421,7 +1810,7 @@ private fun LoginScreen(
                     }
 
                     if (savedAccounts.isNotEmpty()) {
-                        HorizontalDivider(color = TechColors.Border)
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outline)
                         Text(
                             text = "Быстрый вход в сохранённый профиль:",
                             style = MaterialTheme.typography.labelMedium,
@@ -1444,7 +1833,7 @@ private fun LoginScreen(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun DashboardScreen(
+internal fun DashboardScreen(
     activeAccountId: String,
     splashesEnabled: Boolean,
     avatarVersion: Long,
@@ -1454,6 +1843,7 @@ private fun DashboardScreen(
     tiles: List<TileType>,
     schedule: List<DaySchedule>,
     bgMode: Int,
+    backdrop: DashboardBackdrop?,
     parallaxTilt: Offset,
     savedAccountsCount: Int,
     onEditGroup: () -> Unit,
@@ -1498,12 +1888,13 @@ private fun DashboardScreen(
     var dragOffset by remember { mutableStateOf(Offset.Zero) }
     val currentTiles by rememberUpdatedState(tiles)
     val solidCards = bgMode == 0
+    val lightDashboard = MaterialTheme.colorScheme.surface.luminance() > 0.45f
 
     Scaffold(
         containerColor = Color.Transparent,
         topBar = {
-            TopAppBar(
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent),
+            DashboardHeaderBar(
+                light = lightDashboard, backdrop = backdrop, solidFallback = solidCards,
                 title = {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
@@ -1524,14 +1915,14 @@ private fun DashboardScreen(
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Text(
                                     text = shortDisplayName,
-                                    style = MaterialTheme.typography.titleMedium,
+                                    style = dashboardGlyphStyle(MaterialTheme.typography.titleMedium, lightDashboard),
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
                                 Icon(
                                     imageVector = Icons.Default.KeyboardArrowDown,
                                     contentDescription = "Сменить аккаунт",
-                                    tint = palette.primary,
+                                    tint = MaterialTheme.colorScheme.primary,
                                     modifier = Modifier.size(18.dp)
                                 )
                             }
@@ -1541,7 +1932,7 @@ private fun DashboardScreen(
                                 } else {
                                     group.ifBlank { "Указать группу" }
                                 },
-                                style = MaterialTheme.typography.labelMedium,
+                                style = dashboardGlyphStyle(MaterialTheme.typography.labelMedium, lightDashboard),
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.clickable { onEditGroup() }
                             )
@@ -1572,31 +1963,24 @@ private fun DashboardScreen(
                 .fillMaxSize()
                 .padding(innerPadding)
         ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(vertical = 12.dp, horizontal = 16.dp)
-                    .graphicsLayer {
-                        translationX = -parallaxTilt.x * 6f
-                        translationY = -parallaxTilt.y * 6f
-                    },
-                horizontalAlignment = Alignment.CenterHorizontally
-            ) {
+            DashboardClockPanel(lightDashboard, backdrop, solidCards,
+                motion = Offset(-parallaxTilt.x * 6f, -parallaxTilt.y * 6f)) {
                 Text(
                     text = timeText,
                     fontSize = 44.sp,
                     fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.primary
+                    style = dashboardGlyphStyle(LocalTextStyle.current, lightDashboard),
+                    color = if (lightDashboard) lightClockAccent(palette.primary) else MaterialTheme.colorScheme.primary
                 )
                 Spacer(Modifier.height(4.dp))
                 Text(
                     text = bellTitle,
-                    style = MaterialTheme.typography.titleMedium,
+                    style = dashboardGlyphStyle(MaterialTheme.typography.titleMedium, lightDashboard),
                     fontWeight = FontWeight.SemiBold
                 )
                 Text(
                     text = bellSub,
-                    style = MaterialTheme.typography.bodyMedium,
+                    style = dashboardGlyphStyle(MaterialTheme.typography.bodyMedium, lightDashboard),
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 if (splashesEnabled) {
@@ -1617,18 +2001,9 @@ private fun DashboardScreen(
             } else {
                 if (lessonInfo.status != null && lessonInfo.lessons.isNotEmpty()) {
                     val first = lessonInfo.lessons.first()
-                    GlassCard(
-                        shape = RoundedCornerShape(18.dp),
-                        solidFallback = solidCards,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 16.dp)
-                            .graphicsLayer {
-                                translationX = -parallaxTilt.x * 8f
-                                translationY = -parallaxTilt.y * 8f
-                            }
-                            .clickable { onOpenTile(TileType.SCHEDULE) }
-                    ) {
+                    DashboardLessonPanel(lightDashboard, backdrop, solidCards,
+                        motion = Offset(-parallaxTilt.x * 8f, -parallaxTilt.y * 8f),
+                        onOpen = { onOpenTile(TileType.SCHEDULE) }) {
                         Column(modifier = Modifier.padding(14.dp)) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
@@ -1669,7 +2044,7 @@ private fun DashboardScreen(
                             }
                         }
                     }
-                    Spacer(Modifier.height(8.dp))
+                    Spacer(Modifier.height(if (lightDashboard) DashboardChromeGap else 8.dp))
                 }
 
                 LazyVerticalGrid(
@@ -1735,72 +2110,37 @@ private fun DashboardScreen(
                                 }
                             )
                         },
-                    contentPadding = PaddingValues(16.dp),
+                    contentPadding = if (lightDashboard) PaddingValues(start = 16.dp, end = 16.dp, bottom = 16.dp)
+                        else PaddingValues(16.dp),
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     itemsIndexed(tiles, key = { _, item -> item.name }) { _, tile ->
                         val isDragging = draggedTile == tile
-                        GlassCard(
-                            shape = RoundedCornerShape(22.dp),
+                        val tileMotion = if (isDragging) dragOffset else Offset(-parallaxTilt.x * 10f, -parallaxTilt.y * 10f)
+                        val tileScale = if (isDragging) 1.04f else 1f
+                        FrostedDashboardTile(
+                            tile = tile,
+                            backdrop = backdrop,
                             solidFallback = solidCards,
+                            editMode = editMode,
+                            openEnabled = draggedTile == null,
+                            motion = tileMotion,
+                            motionScale = tileScale,
+                            onOpen = { onOpenTile(tile) },
+                            onDelete = { onTilesChange(tiles.filterNot { it == tile }) },
                             modifier = Modifier
                                 .then(if (isDragging) Modifier else Modifier.animateItem())
                                 .zIndex(if (isDragging) 1f else 0f)
                                 .graphicsLayer {
-                                    if (isDragging) {
-                                        translationX = dragOffset.x
-                                        translationY = dragOffset.y
-                                        scaleX = 1.04f
-                                        scaleY = 1.04f
-                                    } else {
-                                        translationX = -parallaxTilt.x * 10f
-                                        translationY = -parallaxTilt.y * 10f
-                                    }
+                                    translationX = tileMotion.x
+                                    translationY = tileMotion.y
+                                    scaleX = tileScale
+                                    scaleY = tileScale
                                 }
-                                .fillMaxWidth()
-                                .aspectRatio(1f)
-                                .clickable(enabled = !editMode && draggedTile == null) {
-                                    onOpenTile(tile)
-                                }
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .padding(16.dp)
-                            ) {
-                                Column(
-                                    modifier = Modifier.align(Alignment.TopStart),
-                                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    EngravedText(
-                                        text = tile.title,
-                                        style = MaterialTheme.typography.titleMedium,
-                                        fontWeight = FontWeight.Bold
-                                    )
-                                    EngravedText(
-                                        text = tile.subtitle,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        maxLines = 2,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
-
-                                if (editMode) {
-                                    IconButton(
-                                        modifier = Modifier
-                                            .align(Alignment.BottomEnd)
-                                            .size(32.dp),
-                                        onClick = {
-                                            onTilesChange(tiles.filterNot { it == tile })
-                                        }
-                                    ) {
-                                        Icon(Icons.Default.Delete, contentDescription = "Удалить")
-                                    }
-                                }
-                            }
-                        }
+                                .dashboardTileSize()
+                                .testTag("dashboard-tile-${tile.name}")
+                        )
                     }
                 }
             }
@@ -1837,8 +2177,10 @@ private fun DashboardScreen(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun CoursesScreen(
+internal fun CoursesScreen(
     courses: List<CourseItem>,
+    tags: Map<String, List<String>>,
+    onChangeTags: (String, List<String>) -> Unit,
     schedule: List<DaySchedule>,
     recentCourseIds: List<String>,
     hiddenIds: Set<String>,
@@ -1850,7 +2192,15 @@ private fun CoursesScreen(
     onOpenCourse: (CourseItem) -> Unit
 ) {
     var editMode by remember { mutableStateOf(false) }
+    var tagMode by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
+    var editingTags by remember { mutableStateOf<CourseItem?>(null) }
+    BackHandler(enabled = tagMode && editingTags == null) { tagMode = false }
+    editingTags?.let { item ->
+        EduconTagsDialog(item.title, tags[courseTagKey(item)].orEmpty(),
+            onDismiss = { editingTags = null },
+            onSave = { values -> onChangeTags(courseTagKey(item), values); editingTags = null })
+    }
 
     var now by remember { mutableStateOf(LocalTime.now()) }
     LaunchedEffect(Unit) {
@@ -1868,11 +2218,12 @@ private fun CoursesScreen(
     }
 
     val trimmedQuery = searchQuery.trim()
-    val filteredCourses = remember(visibleCourses, trimmedQuery) {
+    val filteredCourses = remember(visibleCourses, trimmedQuery, tags) {
         if (trimmedQuery.isEmpty()) visibleCourses
         else visibleCourses.filter {
             it.title.contains(trimmedQuery, ignoreCase = true) ||
-                    it.id.contains(trimmedQuery, ignoreCase = true)
+                it.id.contains(trimmedQuery, ignoreCase = true) ||
+                tags[courseTagKey(it)].orEmpty().any { tag -> tag.contains(trimmedQuery, ignoreCase = true) }
         }
     }
 
@@ -1895,17 +2246,21 @@ private fun CoursesScreen(
     Scaffold(
         containerColor = Color.Transparent,
         topBar = {
-            TopAppBar(
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent),
-                title = { Text("Курсы Educon") },
-                navigationIcon = { TextButton(onClick = onBack) { Text("Назад") } },
+            SecondaryFloatingTopBar(
+                title = "Курсы Educon",
+                contentInset = SecondaryCompactInset,
+                onBack = { if (tagMode) tagMode = false else onBack() },
                 actions = {
-                    IconButton(onClick = { editMode = !editMode }) {
+                    IconButton(onClick = { tagMode = false; editMode = !editMode }) {
                         Icon(
                             imageVector = if (editMode) Icons.Default.Check else Icons.Default.Edit,
                             contentDescription = "Скрыть курсы"
                         )
                     }
+                    EduconTagModeButton(active = tagMode, onToggle = { enabled ->
+                        editMode = false
+                        tagMode = enabled
+                    })
                     IconButton(enabled = !isLoading, onClick = onRefresh) {
                         if (isLoading) {
                             CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
@@ -1925,19 +2280,24 @@ private fun CoursesScreen(
                 .padding(innerPadding)
         ) {
             when {
-                isLoading && courses.isEmpty() -> CircularProgressIndicator(modifier = Modifier.align(Alignment.Center))
+                isLoading && courses.isEmpty() -> CircularProgressIndicator(modifier = Modifier.align(Alignment.Center).lightForegroundPlate(10.dp))
                 errorText != null && courses.isEmpty() -> Text(
                     text = errorText,
                     color = MaterialTheme.colorScheme.error,
-                    modifier = Modifier.align(Alignment.Center).padding(24.dp)
+                    modifier = Modifier.align(Alignment.Center).lightForegroundPlate().padding(24.dp)
                 )
-                courses.isEmpty() -> Text("Курсы не найдены", modifier = Modifier.align(Alignment.Center))
+                courses.isEmpty() -> Text("Курсы не найдены", modifier = Modifier.align(Alignment.Center).lightForegroundPlate(10.dp))
                 else -> {
                     Column(modifier = Modifier.fillMaxSize()) {
+                        if (tagMode) EduconTagModeBanner(
+                            hint = "Нажмите на курс, чтобы изменить его теги.",
+                            onDone = { tagMode = false }
+                        )
                         OutlinedTextField(
                             value = searchQuery,
                             onValueChange = { searchQuery = it },
-                            placeholder = { Text("Поиск по курсам") },
+                            placeholder = { Text("Поиск курсов или тегов") },
+                            colors = SecondaryFieldColors(),
                             leadingIcon = {
                                 Icon(Icons.Default.Search, contentDescription = null)
                             },
@@ -1952,7 +2312,7 @@ private fun CoursesScreen(
                             shape = RoundedCornerShape(14.dp),
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 12.dp, vertical = 6.dp)
+                                .padding(start = SecondaryCompactInset, end = SecondaryCompactInset, bottom = 6.dp)
                         )
 
                         LazyColumn(
@@ -1966,7 +2326,7 @@ private fun CoursesScreen(
                                         Text(
                                             text = "По запросу «$trimmedQuery» ничего не найдено",
                                             color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            modifier = Modifier.padding(vertical = 24.dp, horizontal = 8.dp)
+                                            modifier = Modifier.lightForegroundPlate().padding(vertical = 24.dp, horizontal = 8.dp)
                                         )
                                     }
                                 } else {
@@ -1974,9 +2334,12 @@ private fun CoursesScreen(
                                         CourseListCard(
                                             course = course,
                                             editMode = editMode,
+                                            tagMode = tagMode,
                                             highlighted = course.id in currentIds,
                                             onOpen = { onOpenCourse(course) },
-                                            onHide = { onToggleHide(course.id) }
+                                            onHide = { onToggleHide(course.id) },
+                                            tags = tags[courseTagKey(course)].orEmpty(),
+                                            onEditTags = { editingTags = course }
                                         )
                                     }
                                 }
@@ -1992,9 +2355,12 @@ private fun CoursesScreen(
                                         CourseListCard(
                                             course = course,
                                             editMode = editMode,
+                                            tagMode = tagMode,
                                             highlighted = true,
                                             onOpen = { onOpenCourse(course) },
-                                            onHide = { onToggleHide(course.id) }
+                                            onHide = { onToggleHide(course.id) },
+                                            tags = tags[courseTagKey(course)].orEmpty(),
+                                            onEditTags = { editingTags = course }
                                         )
                                     }
                                 }
@@ -2007,9 +2373,12 @@ private fun CoursesScreen(
                                         CourseListCard(
                                             course = course,
                                             editMode = editMode,
+                                            tagMode = tagMode,
                                             highlighted = false,
                                             onOpen = { onOpenCourse(course) },
-                                            onHide = { onToggleHide(course.id) }
+                                            onHide = { onToggleHide(course.id) },
+                                            tags = tags[courseTagKey(course)].orEmpty(),
+                                            onEditTags = { editingTags = course }
                                         )
                                     }
                                 }
@@ -2024,9 +2393,12 @@ private fun CoursesScreen(
                                     CourseListCard(
                                         course = course,
                                         editMode = editMode,
+                                        tagMode = tagMode,
                                         highlighted = false,
                                         onOpen = { onOpenCourse(course) },
-                                        onHide = { onToggleHide(course.id) }
+                                        onHide = { onToggleHide(course.id) },
+                                            tags = tags[courseTagKey(course)].orEmpty(),
+                                            onEditTags = { editingTags = course }
                                     )
                                 }
                             }
@@ -2036,11 +2408,8 @@ private fun CoursesScreen(
                                     CourseSectionDivider(label = "Скрытые (${hiddenCourses.size})")
                                 }
                                 items(hiddenCourses, key = { "hidden_${it.id}" }) { course ->
-                                    Card(
-                                        border = techCardBorder(),
-                                        colors = CardDefaults.cardColors(
-                                            containerColor = TechColors.Surface.copy(alpha = 0.45f)
-                                        ),
+                                    SecondaryGlassCard(
+                                        frosted = false,
                                         modifier = Modifier.fillMaxWidth()
                                     ) {
                                         Row(
@@ -2071,171 +2440,378 @@ private fun CoursesScreen(
 }
 
 @Composable
-private fun CourseSectionDivider(
-    label: String,
-    accent: Boolean = false
-) {
-    val lineColor = if (accent) {
-        MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
-    } else {
-        TechColors.Border
-    }
-    val textColor = if (accent) {
-        MaterialTheme.colorScheme.primary
-    } else {
-        MaterialTheme.colorScheme.onSurfaceVariant
-    }
-
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(top = 6.dp, bottom = 2.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        HorizontalDivider(modifier = Modifier.weight(1f), color = lineColor)
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelSmall,
-            fontWeight = if (accent) FontWeight.Bold else FontWeight.Medium,
-            color = textColor,
-            modifier = Modifier.padding(horizontal = 10.dp)
-        )
-        HorizontalDivider(modifier = Modifier.weight(1f), color = lineColor)
-    }
+private fun CourseSectionDivider(label: String, accent: Boolean = false) {
+    SecondarySectionHeading(
+        title = label,
+        accent = if (accent) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.40f)
+    )
 }
 
 @Composable
 private fun CourseListCard(
     course: CourseItem,
     editMode: Boolean,
+    tagMode: Boolean,
     highlighted: Boolean,
     onOpen: () -> Unit,
-    onHide: () -> Unit
+    onHide: () -> Unit,
+    tags: List<String>,
+    onEditTags: () -> Unit
 ) {
-    Card(
-        border = if (highlighted) {
-            androidx.compose.foundation.BorderStroke(
-                1.dp,
-                MaterialTheme.colorScheme.primary.copy(alpha = 0.65f)
-            )
-        } else {
-            techCardBorder()
-        },
-        colors = CardDefaults.cardColors(containerColor = TechColors.Surface),
+    val scheme = MaterialTheme.colorScheme
+    val emphasis = if (highlighted || tagMode) scheme.primary else null
+    SecondaryGlassCard(
+        accent = emphasis,
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(enabled = !editMode) { onOpen() }
+            .clickable(enabled = !editMode, onClickLabel = if (tagMode) "Изменить теги" else "Открыть курс") {
+                if (tagMode) onEditTags() else onOpen()
+            }
     ) {
         Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(16.dp),
-            verticalAlignment = Alignment.CenterVertically
+            modifier = Modifier.fillMaxWidth().padding(13.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            Column(modifier = Modifier.weight(1f)) {
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = (emphasis ?: scheme.onSurface).copy(alpha = 0.11f)
+            ) {
+                Icon(Icons.Outlined.MenuBook, contentDescription = null,
+                    tint = emphasis ?: scheme.onSurface.copy(alpha = 0.78f),
+                    modifier = Modifier.padding(9.dp).size(21.dp))
+            }
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(
                     text = course.title,
                     style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.SemiBold
+                    fontWeight = FontWeight.SemiBold,
+                    color = scheme.onSurface
                 )
-                Spacer(Modifier.height(4.dp))
-                Text(
-                    text = "ID: ${course.id}",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+                // Internal IDs remain searchable and visible in the management mode,
+                // but no longer compete with every course title in the normal list.
+                if (editMode) Text("ID: ${course.id}", style = MaterialTheme.typography.labelSmall,
+                    color = glassSecondaryInk(0.66f))
+                EduconTagText(tags)
             }
-            if (editMode) {
-                IconButton(onClick = onHide) {
-                    Icon(Icons.Default.Delete, contentDescription = "Скрыть")
+            when {
+                editMode -> IconButton(onClick = onHide) { Icon(Icons.Default.Delete, contentDescription = "Скрыть") }
+                tagMode -> Icon(Icons.Outlined.LocalOffer, contentDescription = null, tint = scheme.primary)
+                else -> Icon(Icons.Default.KeyboardArrowRight, contentDescription = null,
+                    tint = scheme.onSurface.copy(alpha = 0.52f), modifier = Modifier.size(20.dp))
+            }
+        }
+    }
+}
+@Composable
+private fun EduconTagModeButton(active: Boolean, onToggle: (Boolean) -> Unit) {
+    IconToggleButton(checked = active, onCheckedChange = onToggle) {
+        Icon(
+            imageVector = if (active) Icons.Default.LocalOffer else Icons.Outlined.LocalOffer,
+            contentDescription = if (active) "Выйти из режима тегов" else "Редактировать теги",
+            tint = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
+        )
+    }
+}
+
+@Composable
+private fun EduconTagModeBanner(hint: String, onDone: () -> Unit) {
+    SecondaryGlassPanel(
+        modifier = Modifier.fillMaxWidth().padding(start = SecondaryCompactInset, end = SecondaryCompactInset, bottom = 4.dp),
+        shape = RoundedCornerShape(14.dp),
+        accent = MaterialTheme.colorScheme.primary,
+        frosted = false
+    ) {
+        Row(Modifier.padding(start = 12.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f).padding(vertical = 8.dp)) {
+                Text("Режим тегов", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.primary)
+                Text(hint, style = MaterialTheme.typography.bodySmall)
+            }
+            TextButton(onClick = onDone) { Text("Готово") }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun EduconTagsDialog(title: String, initial: List<String>, onDismiss: () -> Unit, onSave: (List<String>) -> Unit) {
+    var selected by remember(title, initial) { mutableStateOf(initial.toList()) }
+    var draft by remember(title, initial) { mutableStateOf("") }
+    var error by remember(title, initial) { mutableStateOf<String?>(null) }
+
+    fun addDraft(): Boolean {
+        val result = addEduconTagDraft(selected, draft)
+        error = result.error
+        if (result.error != null) return false
+        selected = result.tags
+        draft = ""
+        return true
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Теги: $title", maxLines = 2, overflow = TextOverflow.Ellipsis) },
+        text = {
+            Column(modifier = Modifier.heightIn(max = 350.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (selected.isEmpty()) {
+                    Text("Тегов пока нет", style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                } else {
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        selected.forEach { tag ->
+                            InputChip(
+                                selected = true, onClick = {
+                                    selected = selected.filterNot { it == tag }; error = null
+                                },
+                                label = { Text(tag, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                                trailingIcon = { Icon(Icons.Default.Close, contentDescription = "Удалить тег $tag", modifier = Modifier.size(16.dp)) }
+                            )
+                        }
+                    }
                 }
+                OutlinedTextField(
+                    value = draft, onValueChange = { draft = it; error = null },
+                    label = { Text("Новый тег") },
+                    placeholder = { Text("Например, Важное") },
+                    colors = SecondaryFieldColors(),
+                    singleLine = true,
+                    isError = error != null,
+                    trailingIcon = {
+                        IconButton(enabled = draft.isNotBlank(), onClick = { addDraft() }) {
+                            Icon(Icons.Default.Add, contentDescription = "Добавить тег")
+                        }
+                    },
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                    keyboardActions = KeyboardActions(onDone = { addDraft() }),
+                    supportingText = {
+                        Text(error ?: "${selected.size}/$EDUCON_MAX_TAGS · можно добавить несколько через запятую")
+                    },
+                    modifier = Modifier.fillMaxWidth().testTag("educonTagInput")
+                )
+                Text("Нажмите на существующий тег, чтобы удалить его. Изменения сохраняются только после подтверждения.",
+                    style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = {
+                if (addDraft()) onSave(selected)
+            }) { Text("Сохранить") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Отмена") } }
+    )
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun EduconTagText(tags: List<String>) {
+    if (tags.isNotEmpty()) FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+        modifier = Modifier.padding(top = 3.dp)
+    ) {
+        tags.forEach { tag ->
+            Surface(
+                shape = RoundedCornerShape(7.dp),
+                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)
+            ) {
+                Text("#$tag", color = MaterialTheme.colorScheme.primary,
+                    style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp))
             }
         }
     }
 }
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun CourseDetailScreen(
+internal fun CourseDetailScreen(
     course: CourseItem?,
     sections: List<CourseSection>,
+    store: EduconLocalStore,
+    tags: Map<String, List<String>>,
+    onChangeTags: (String, List<String>) -> Unit,
+    grades: List<GradeItem>,
+    summaries: Map<String, AssignmentSummary>,
+    statusLoading: Boolean,
+    statusError: String?,
+    onCheckStatuses: () -> Unit,
     isLoading: Boolean,
     errorText: String?,
     onBack: () -> Unit,
     onRefresh: () -> Unit,
     onOpenActivity: (CourseActivity) -> Unit
 ) {
+    val courseId = course?.id.orEmpty()
+    val initial = remember(courseId) { store.scroll(courseId) }
+    val listState = rememberLazyListState(initial.first, initial.second)
+    val scope = rememberCoroutineScope()
+    var sort by remember(courseId) { mutableStateOf(store.sort(courseId)) }
+    var sortMenu by remember { mutableStateOf(false) }
+    var query by remember { mutableStateOf("") }
+    var tagMode by remember { mutableStateOf(false) }
+    var editingTag by remember { mutableStateOf<Pair<String, String>?>(null) }
+    BackHandler(enabled = tagMode && editingTag == null) { tagMode = false }
+    val canPersist by rememberUpdatedState(query.isBlank() && sections.isNotEmpty())
+    editingTag?.let { (tagKey, title) ->
+        EduconTagsDialog(title, tags[tagKey].orEmpty(), onDismiss = { editingTag = null },
+            onSave = { values -> onChangeTags(tagKey, values); editingTag = null })
+    }
+
+    // Persist once after scrolling stops and again when leaving for an assignment.
+    LaunchedEffect(listState, courseId, query, sections.isNotEmpty()) {
+        snapshotFlow {
+            if (canPersist && !listState.isScrollInProgress && listState.layoutInfo.totalItemsCount > 0)
+                listState.firstVisibleItemIndex to listState.firstVisibleItemScrollOffset else null
+        }.collect { position ->
+            if (position != null && courseId.isNotBlank()) withContext(Dispatchers.IO) {
+                runCatching { store.setScroll(courseId, position.first, position.second) }
+            }
+        }
+    }
+    DisposableEffect(courseId, listState) {
+        onDispose {
+            if (canPersist && courseId.isNotBlank() && listState.layoutInfo.totalItemsCount > 0)
+                runCatching { store.setScroll(courseId, listState.firstVisibleItemIndex, listState.firstVisibleItemScrollOffset) }
+        }
+    }
+
+    val visible = remember(sections, tags, query) {
+        val q = query.trim()
+        sections.map { section ->
+            section.copy(activities = section.activities.filter { item ->
+                q.isBlank() || item.title.contains(q, true) || item.type.contains(q, true) ||
+                    tags[activityTagKey(item)].orEmpty().any { it.contains(q, true) }
+            })
+        }.filter { it.activities.isNotEmpty() }
+    }
+    val flattened = remember(visible, sort) {
+        val items = visible.flatMap { sec -> sec.activities.map { sec.title to it } }
+        when (sort) {
+            CourseActivitySort.TITLE_ASC -> items.sortedBy { it.second.title.lowercase() }
+            CourseActivitySort.TITLE_DESC -> items.sortedByDescending { it.second.title.lowercase() }
+            CourseActivitySort.TYPE -> items.sortedWith(compareBy({ it.second.type }, { it.second.title.lowercase() }))
+            else -> items
+        }
+    }
+
     Scaffold(
         containerColor = Color.Transparent,
         topBar = {
-            TopAppBar(
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent),
-                title = {
-                    Text(
-                        text = course?.title ?: "Курс",
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                },
-                navigationIcon = { TextButton(onClick = onBack) { Text("Назад") } },
+            SecondaryFloatingTopBar(
+                title = course?.title ?: "Курс",
+                contentInset = SecondaryCompactInset,
+                onBack = { if (tagMode) tagMode = false else onBack() },
                 actions = {
+                    if (course != null) EduconTagModeButton(active = tagMode, onToggle = { tagMode = it })
                     IconButton(enabled = !isLoading, onClick = onRefresh) {
-                        if (isLoading) {
-                            CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
-                        } else {
-                            Icon(Icons.Default.Refresh, contentDescription = "Обновить")
-                        }
+                        if (isLoading) CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
+                        else Icon(Icons.Default.Refresh, contentDescription = "Обновить")
                     }
                 }
             )
         }
     ) { innerPadding ->
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding)
-        ) {
-            when {
-                isLoading && sections.isEmpty() -> CircularProgressIndicator(modifier = Modifier.align(Alignment.Center))
-                errorText != null && sections.isEmpty() -> Text(
-                    text = errorText,
-                    color = MaterialTheme.colorScheme.error,
-                    modifier = Modifier.align(Alignment.Center).padding(24.dp)
+        Column(Modifier.fillMaxSize().padding(innerPadding)) {
+            if (tagMode) EduconTagModeBanner(
+                hint = "Нажмите на задание, файл или другой элемент курса.",
+                onDone = { tagMode = false }
+            )
+            if (course != null) {
+                val courseTags = tags[courseTagKey(course)].orEmpty()
+                if (courseTags.isNotEmpty() || tagMode) {
+                    Row(Modifier.fillMaxWidth().padding(start = SecondaryCompactInset, end = SecondaryCompactInset, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) { EduconTagText(courseTags) }
+                        if (tagMode) TextButton(onClick = { editingTag = courseTagKey(course) to course.title }) { Text("Теги курса") }
+                    }
+                }
+            }
+            if (sections.isNotEmpty()) {
+                OutlinedTextField(
+                    value = query,
+                    onValueChange = { new ->
+                        val wasFiltered = query.isNotBlank()
+                        query = new
+                        scope.launch {
+                            if (new.isBlank() && wasFiltered) {
+                                val saved = store.scroll(courseId)
+                                listState.scrollToItem(saved.first, saved.second)
+                            } else if (new.isNotBlank()) listState.scrollToItem(0)
+                        }
+                    },
+                    singleLine = true,
+                    placeholder = { Text("Поиск по заданиям и тегам") },
+                    leadingIcon = { Icon(Icons.Default.Search, null) },
+                    colors = SecondaryFieldColors(),
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp)
                 )
-                sections.isEmpty() -> Text("В курсе пока пусто", modifier = Modifier.align(Alignment.Center))
-                else -> {
-                    LazyColumn(
+                Row(Modifier.fillMaxWidth().padding(horizontal = SecondaryCompactInset, vertical = 6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.weight(1f)) {
+                        OutlinedButton(onClick = { sortMenu = true }, modifier = Modifier.fillMaxWidth().lightForegroundPlate(shape = RoundedCornerShape(13.dp)),
+                            shape = RoundedCornerShape(13.dp), contentPadding = PaddingValues(horizontal = 10.dp, vertical = 9.dp)) {
+                            Icon(Icons.Outlined.Sort, null, modifier = Modifier.size(17.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text(sort.title, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Icon(Icons.Default.KeyboardArrowDown, null, modifier = Modifier.size(17.dp))
+                        }
+                        DropdownMenu(expanded = sortMenu, onDismissRequest = { sortMenu = false }) {
+                            CourseActivitySort.entries.forEach { option ->
+                                DropdownMenuItem(text = { Text(option.title) }, onClick = {
+                                    sortMenu = false
+                                    if (sort != option) {
+                                        sort = option
+                                        runCatching { store.setSort(courseId, option); store.setScroll(courseId, 0, 0) }
+                                        scope.launch { listState.scrollToItem(0) }
+                                    }
+                                })
+                            }
+                        }
+                    }
+                    FilledTonalButton(onClick = onCheckStatuses, enabled = !statusLoading && !isLoading,
+                        modifier = Modifier.weight(1f), shape = RoundedCornerShape(13.dp),
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 9.dp)) {
+                        if (statusLoading) CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+                        else {
+                            Icon(Icons.Default.CheckCircle, null, modifier = Modifier.size(17.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Проверить работы", textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+                        }
+                    }
+                }
+                statusError?.let { Text(it, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(horizontal = 12.dp).lightForegroundPlate(6.dp)) }
+                errorText?.let { Text("Показаны сохранённые данные: $it", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(horizontal = 12.dp).lightForegroundPlate(6.dp)) }
+            }
+
+            Box(Modifier.fillMaxWidth().weight(1f)) {
+                when {
+                    isLoading && sections.isEmpty() -> CircularProgressIndicator(modifier = Modifier.align(Alignment.Center).lightForegroundPlate(10.dp))
+                    errorText != null && sections.isEmpty() -> Text(errorText, color = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.align(Alignment.Center).lightForegroundPlate().padding(24.dp))
+                    sections.isEmpty() -> Text("В курсе пока пусто", modifier = Modifier.align(Alignment.Center).lightForegroundPlate(10.dp))
+                    visible.isEmpty() -> Text("Ничего не найдено", modifier = Modifier.align(Alignment.Center).lightForegroundPlate(10.dp))
+                    else -> LazyColumn(
+                        state = listState,
                         modifier = Modifier.fillMaxSize(),
                         contentPadding = PaddingValues(12.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        sections.forEach { section ->
-                            item {
-                                Text(
-                                    text = section.title,
-                                    style = MaterialTheme.typography.titleMedium,
-                                    fontWeight = FontWeight.Bold,
-                                    color = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.padding(top = 8.dp, bottom = 4.dp)
-                                )
-                            }
-                            items(section.activities) { act ->
-                                Card(
-                                    border = techCardBorder(),
-                                    colors = CardDefaults.cardColors(containerColor = TechColors.Surface),
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clickable { onOpenActivity(act) }
-                                ) {
-                                    Column(modifier = Modifier.padding(14.dp)) {
-                                        Text(
-                                            text = act.type,
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.secondary
-                                        )
-                                        Spacer(Modifier.height(2.dp))
-                                        Text(text = act.title, style = MaterialTheme.typography.bodyMedium)
-                                    }
+                        if (sort == CourseActivitySort.SECTIONS) {
+                            visible.forEach { section ->
+                                item {
+                                    SecondarySectionHeading(section.title)
                                 }
+                                items(section.activities) { act ->
+                                    CourseActivityCard(act, null, tags[activityTagKey(act)].orEmpty(),
+                                        AssignmentInfoParser.merge(AssignmentInfoParser.forActivity(act, grades), summaries[act.url]),
+                                        tagMode = tagMode, onOpen = { onOpenActivity(act) }, onEditTags = { editingTag = activityTagKey(act) to act.title })
+                                }
+                            }
+                        } else {
+                            items(flattened) { (sectionTitle, act) ->
+                                CourseActivityCard(act, sectionTitle, tags[activityTagKey(act)].orEmpty(),
+                                    AssignmentInfoParser.merge(AssignmentInfoParser.forActivity(act, grades), summaries[act.url]),
+                                    tagMode = tagMode, onOpen = { onOpenActivity(act) }, onEditTags = { editingTag = activityTagKey(act) to act.title })
                             }
                         }
                     }
@@ -2245,22 +2821,93 @@ private fun CourseDetailScreen(
     }
 }
 
+private data class EduconActivityVisual(val icon: ImageVector, val tone: Color)
+
+@Composable
+private fun educonActivityVisual(act: CourseActivity): EduconActivityVisual {
+    val colors = MaterialTheme.colorScheme
+    return when {
+        act.url.contains("/mod/assign/") -> EduconActivityVisual(Icons.Outlined.Assignment, colors.primary)
+        act.url.contains("/mod/quiz/") -> EduconActivityVisual(Icons.Outlined.HelpOutline, colors.tertiary)
+        act.url.contains("/mod/resource/") -> EduconActivityVisual(Icons.Outlined.Description, colors.secondary)
+        act.url.contains("/mod/forum/") -> EduconActivityVisual(Icons.Outlined.Forum, colors.secondary)
+        act.url.contains("/mod/page/") -> EduconActivityVisual(Icons.Outlined.MenuBook, colors.onSurface.copy(alpha = 0.82f))
+        act.url.contains("/mod/url/") -> EduconActivityVisual(Icons.Outlined.Link, colors.primary)
+        else -> EduconActivityVisual(Icons.Outlined.FolderOpen, colors.onSurface.copy(alpha = 0.80f))
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun AssignmentSummaryChips(summary: AssignmentSummary) {
+    val scheme = MaterialTheme.colorScheme
+    val attachmentTone = when (summary.attachedFileCount) {
+        null -> scheme.onSurface.copy(alpha = 0.72f)
+        0 -> Color(0xFFE9B56A)
+        else -> TechColors.AccentGreen
+    }
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+        SecondaryStatusChip("Баллы: ${summary.pointsLabel ?: "нет данных"}",
+            color = if (summary.pointsLabel != null) scheme.primary else scheme.onSurface.copy(alpha = 0.72f))
+        SecondaryStatusChip(summary.attachmentLabel, color = attachmentTone)
+    }
+}
+
+@Composable
+private fun CourseActivityCard(
+    act: CourseActivity, section: String?, tags: List<String>, summary: AssignmentSummary,
+    tagMode: Boolean, onOpen: () -> Unit, onEditTags: () -> Unit
+) {
+    val scheme = MaterialTheme.colorScheme
+    val visual = educonActivityVisual(act)
+    SecondaryGlassCard(
+        accent = if (tagMode) scheme.primary else null,
+        modifier = Modifier.fillMaxWidth().clickable(onClickLabel = if (tagMode) "Изменить теги" else "Открыть элемент",
+            onClick = if (tagMode) onEditTags else onOpen)
+    ) {
+        Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                SecondaryStatusChip(act.type, color = visual.tone, icon = visual.icon)
+                if (section != null) Text(section, style = MaterialTheme.typography.labelSmall,
+                    color = glassSecondaryInk(0.66f), maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f))
+                else Spacer(Modifier.weight(1f))
+                Icon(if (tagMode) Icons.Outlined.LocalOffer else Icons.Default.KeyboardArrowRight,
+                    contentDescription = null, tint = if (tagMode) scheme.primary else scheme.onSurface.copy(alpha = 0.48f),
+                    modifier = Modifier.size(19.dp))
+            }
+            Text(act.title, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold,
+                color = scheme.onSurface)
+            if (act.url.contains("/mod/assign/")) {
+                AssignmentSummaryChips(summary)
+                summary.submissionStatus?.let { Text(it, style = MaterialTheme.typography.labelMedium,
+                    color = glassSecondaryInk(0.76f)) }
+            }
+            EduconTagText(tags)
+        }
+    }
+}
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun AssignmentDetailScreen(
+internal fun AssignmentDetailScreen(
     detail: AssignmentDetail?,
     isLoading: Boolean,
     errorText: String?,
     onBack: () -> Unit,
-    onOpenWebView: (String, String) -> Unit
+    onOpenWebView: (String, String) -> Unit,
+    onOpenDescriptionLink: (AssignmentDescriptionLink) -> Unit,
+    onRetry: (() -> Unit)? = null,
+    submissionAccountId: String = "",
+    onDownloadSubmission: (suspend (AssignmentDescriptionLink) -> File)? = null
 ) {
     Scaffold(
         containerColor = Color.Transparent,
         topBar = {
-            TopAppBar(
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent),
-                title = { Text(detail?.title ?: "Задание", maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                navigationIcon = { TextButton(onClick = onBack) { Text("Назад") } }
+            SecondaryFloatingTopBar(
+                title = detail?.title ?: "Задание",
+                contentInset = SecondaryWideInset,
+                onBack = onBack
             )
         }
     ) { innerPadding ->
@@ -2270,52 +2917,150 @@ private fun AssignmentDetailScreen(
                 .padding(innerPadding)
         ) {
             when {
-                isLoading -> CircularProgressIndicator(modifier = Modifier.align(Alignment.Center))
-                errorText != null -> Text(
-                    text = errorText,
-                    color = MaterialTheme.colorScheme.error,
-                    modifier = Modifier.align(Alignment.Center).padding(24.dp)
-                )
+                isLoading -> CircularProgressIndicator(modifier = Modifier.align(Alignment.Center).lightForegroundPlate(10.dp))
+                errorText != null -> Column(
+                    modifier = Modifier.align(Alignment.Center).lightForegroundPlate().padding(24.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Text(errorText, color = MaterialTheme.colorScheme.error, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+                    onRetry?.let { Button(onClick = it) { Text("Повторить") } }
+                }
                 detail != null -> {
                     LazyColumn(
-                        modifier = Modifier.fillMaxSize(),
-                        contentPadding = PaddingValues(16.dp),
+                        modifier = Modifier.fillMaxSize().testTag("assignment-detail-list"),
+                        contentPadding = secondaryListPadding(),
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        if (detail.description.isNotBlank()) {
+                        item {
+                            SecondaryGlassCard(modifier = Modifier.fillMaxWidth(), accent = MaterialTheme.colorScheme.primary) {
+                                Column(Modifier.padding(17.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    SecondaryStatusChip("Задание", icon = Icons.Outlined.Assignment,
+                                        color = MaterialTheme.colorScheme.primary)
+                                    Text(detail.title, style = MaterialTheme.typography.titleLarge,
+                                        fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
+                                    AssignmentSummaryChips(detail.summary)
+                                    detail.summary.submissionStatus?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
+                                }
+                            }
+                        }
+                        if (detail.description.isNotBlank() || detail.descriptionFiles.isNotEmpty()) {
                             item {
-                                Card(
-                                    border = techCardBorder(),
-                                    colors = CardDefaults.cardColors(containerColor = TechColors.Surface),
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    Column(modifier = Modifier.padding(16.dp)) {
-                                        Text("Описание", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                                        Spacer(Modifier.height(6.dp))
-                                        Text(detail.description, style = MaterialTheme.typography.bodyMedium)
+                                SecondaryGlassCard(modifier = Modifier.fillMaxWidth()) {
+                                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
+                                        SecondarySectionHeading("Описание")
+                                        if (detail.description.isNotBlank()) {
+                                            val linkColor = secondaryBadgeInk(MaterialTheme.colorScheme.primary,
+                                                MaterialTheme.colorScheme.surface.luminance() > 0.45f)
+                                            val annotated = buildAnnotatedString {
+                                                append(detail.description)
+                                                detail.descriptionInlineLinks.forEach { reference ->
+                                                    if (reference.start >= 0 && reference.end <= length && reference.start < reference.end) {
+                                                        addLink(LinkAnnotation.Clickable(
+                                                            tag = reference.link.url,
+                                                            styles = TextLinkStyles(style = SpanStyle(color = linkColor,
+                                                                textDecoration = TextDecoration.Underline, fontWeight = FontWeight.Medium)),
+                                                            linkInteractionListener = { onOpenDescriptionLink(reference.link) }),
+                                                            reference.start, reference.end)
+                                                    }
+                                                }
+                                            }
+                                            Text(annotated, style = MaterialTheme.typography.bodyMedium)
+                                        }
+                                        detail.descriptionFiles.forEach { link ->
+                                            SecondaryGlassCard(
+                                                modifier = Modifier.fillMaxWidth().clickable(
+                                                    onClickLabel = "Открыть файл ${link.fileName ?: link.label}"
+                                                ) { onOpenDescriptionLink(link) },
+                                                shape = RoundedCornerShape(13.dp),
+                                                frosted = false
+                                            ) {
+                                                Row(Modifier.fillMaxWidth().padding(11.dp),
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                                    Icon(Icons.Outlined.Description, contentDescription = null,
+                                                        tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(25.dp))
+                                                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                                        Text(link.fileName ?: link.label, style = MaterialTheme.typography.titleSmall,
+                                                            fontWeight = FontWeight.SemiBold)
+                                                        if (link.fileName != null && link.fileName != link.label)
+                                                            Text(link.label, style = MaterialTheme.typography.bodySmall)
+                                                        link.modifiedAt?.let { Text(it, style = MaterialTheme.typography.labelSmall,
+                                                            color = glassSecondaryInk(0.72f)) }
+                                                    }
+                                                    Icon(Icons.Default.KeyboardArrowRight, contentDescription = null,
+                                                        tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.62f), modifier = Modifier.size(20.dp))
+                                                }
+                                            }
+                                        }
                                     }
                                 }
                             }
                         }
 
-                        if (detail.statusRows.isNotEmpty()) {
+                        if (detail.statusRows.isNotEmpty() || detail.submissionFileRows.isNotEmpty()) {
                             item {
-                                Card(
-                                    border = techCardBorder(),
-                                    colors = CardDefaults.cardColors(containerColor = TechColors.Surface),
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
+                                SecondaryGlassCard(modifier = Modifier.fillMaxWidth()) {
                                     Column(
                                         modifier = Modifier.padding(16.dp),
                                         verticalArrangement = Arrangement.spacedBy(8.dp)
                                     ) {
-                                        Text("Статус", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                                        SecondarySectionHeading("Статус работы")
                                         detail.statusRows.forEach { (k, v) ->
                                             Column {
-                                                Text(k, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                                Text(k, style = MaterialTheme.typography.labelMedium, color = glassSecondaryInk(0.72f))
                                                 Text(v, style = MaterialTheme.typography.bodyMedium)
                                             }
-                                            HorizontalDivider(color = TechColors.Border)
+                                            HorizontalDivider(color = MaterialTheme.colorScheme.outline)
+                                        }
+                                        detail.submissionFileRows.forEach { row ->
+                                            Text(row.label, style = MaterialTheme.typography.labelMedium,
+                                                color = glassSecondaryInk(0.72f))
+                                            if (row.remainingText.isNotBlank()) Text(row.remainingText,
+                                                style = MaterialTheme.typography.bodyMedium)
+                                            row.files.forEach { link ->
+                                                key(submissionFileKey(link)) {
+                                                    AssignmentSubmissionFileCard(link, submissionAccountId, onDownloadSubmission)
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        detail.comments.forEach { comments ->
+                            item {
+                                SecondaryGlassCard(modifier = Modifier.fillMaxWidth()) {
+                                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
+                                        SecondarySectionHeading(comments.label)
+                                        if (comments.count == 0 && comments.available.isEmpty()) {
+                                            Text("Нет комментариев", style = MaterialTheme.typography.bodyMedium,
+                                                color = glassSecondaryInk(0.76f))
+                                        } else {
+                                            comments.count?.let { count ->
+                                                SecondaryStatusChip("Комментарии ($count)", color = MaterialTheme.colorScheme.secondary)
+                                            }
+                                            if (comments.available.isEmpty()) {
+                                                Text("Комментарии можно просмотреть на странице задания в Educon.",
+                                                    style = MaterialTheme.typography.bodyMedium)
+                                            }
+                                            comments.available.forEach { comment ->
+                                                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                                    if (comment.author != null) Text(comment.author,
+                                                        style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                                                    if (comment.date != null) Text(comment.date,
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = glassSecondaryInk(0.70f))
+                                                    Text(comment.text, style = MaterialTheme.typography.bodyMedium)
+                                                }
+                                                HorizontalDivider(color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f))
+                                            }
+                                            if (comments.officialUrl != null) {
+                                                TextButton(onClick = { onOpenWebView(comments.officialUrl, comments.label) }) {
+                                                    Text("Открыть комментарии в Educon")
+                                                }
+                                            }
                                         }
                                     }
                                 }
@@ -2346,9 +3091,16 @@ private fun InAppWebViewScreen(
     onBack: () -> Unit
 ) {
     var webViewRef by remember { mutableStateOf<WebView?>(null) }
+    var chooserCallback by remember { mutableStateOf<ValueCallback<Array<Uri>>?>(null) }
+    val fileChooser = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        chooserCallback?.onReceiveValue(WebChromeClient.FileChooserParams.parseResult(result.resultCode, result.data))
+        chooserCallback = null
+    }
 
     DisposableEffect(Unit) {
         onDispose {
+            chooserCallback?.onReceiveValue(null)
+            chooserCallback = null
             webViewRef?.apply {
                 stopLoading()
                 onPause()
@@ -2394,6 +3146,22 @@ private fun InAppWebViewScreen(
                     settings.javaScriptEnabled = true
                     settings.domStorageEnabled = true
                     webViewClient = WebViewClient()
+                    webChromeClient = object : WebChromeClient() {
+                        override fun onShowFileChooser(view: WebView?, callback: ValueCallback<Array<Uri>>?, params: FileChooserParams?): Boolean {
+                            chooserCallback?.onReceiveValue(null)
+                            chooserCallback = callback
+                            try {
+                                fileChooser.launch(params?.createIntent() ?: Intent(Intent.ACTION_GET_CONTENT).apply {
+                                    type = "*/*"
+                                    addCategory(Intent.CATEGORY_OPENABLE)
+                                })
+                            } catch (_: Exception) {
+                                chooserCallback?.onReceiveValue(null)
+                                chooserCallback = null
+                            }
+                            return true
+                        }
+                    }
                     loadUrl(url)
                     webViewRef = this
                 }
@@ -2434,9 +3202,9 @@ private fun formatGapDuration(minutes: Long): String {
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
-private fun ScheduleScreen(
+internal fun ScheduleScreen(
     diffChanges: List<LessonChange>,
     title: String,
     schedule: List<DaySchedule>,
@@ -2460,10 +3228,10 @@ private fun ScheduleScreen(
     Scaffold(
         containerColor = Color.Transparent,
         topBar = {
-            TopAppBar(
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent),
-                title = { Text(title, maxLines = 1) },
-                navigationIcon = { TextButton(onClick = onBack) { Text("Назад") } },
+            SecondaryFloatingTopBar(
+                title = title,
+                contentInset = SecondaryCompactInset,
+                onBack = onBack,
                 actions = {
                     IconButton(enabled = !isLoading, onClick = onRefresh) {
                         if (isLoading) {
@@ -2494,63 +3262,49 @@ private fun ScheduleScreen(
                     Text(
                         text = errorText,
                         color = MaterialTheme.colorScheme.error,
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
+                        modifier = Modifier.padding(start = SecondaryCompactInset, end = SecondaryCompactInset, bottom = 4.dp).lightForegroundPlate(8.dp)
                     )
                 }
 
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 4.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                SecondaryGlassCard(
+                    modifier = Modifier.fillMaxWidth().padding(start = SecondaryCompactInset, end = SecondaryCompactInset, bottom = 6.dp),
+                    shape = RoundedCornerShape(16.dp)
                 ) {
-                    FilterChip(
-                        selected = weekFilter == "all",
-                        onClick = { weekFilter = "all" },
-                        label = { Text("Обе нед.") }
-                    )
-                    FilterChip(
-                        selected = weekFilter == "odd",
-                        onClick = { weekFilter = "odd" },
-                        label = { Text(if (currentParity == "odd") "Нечёт. •" else "Нечёт.") }
-                    )
-                    FilterChip(
-                        selected = weekFilter == "even",
-                        onClick = { weekFilter = "even" },
-                        label = { Text(if (currentParity == "even") "Чёт. •" else "Чёт.") }
-                    )
-                }
-
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 2.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 12.dp, vertical = 2.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        FilterChip(
-                            selected = subgroupFilter == "all",
-                            onClick = { onSubgroupFilterChange("all") },
-                            label = { Text("Вся группа") }
+                    Column(Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        val scheme = MaterialTheme.colorScheme
+                        val lightFilters = scheme.surface.luminance() > 0.45f
+                        val rawAccent = LocalAppPalette.current.primary
+                        val filterColors = if (lightFilters) FilterChipDefaults.filterChipColors(
+                            containerColor = lightScheduleFilterFill(rawAccent, false),
+                            labelColor = LightGlassInk,
+                            selectedContainerColor = lightScheduleFilterFill(rawAccent, true),
+                            selectedLabelColor = LightGlassInk
+                        ) else FilterChipDefaults.filterChipColors(
+                            containerColor = scheme.onSurface.copy(alpha = 0.045f),
+                            labelColor = scheme.onSurface.copy(alpha = 0.86f),
+                            selectedContainerColor = scheme.primary.copy(alpha = 0.18f),
+                            selectedLabelColor = scheme.primary
                         )
-                        FilterChip(
-                            selected = subgroupFilter == "1",
-                            onClick = { onSubgroupFilterChange("1") },
-                            label = { Text("1 подгр.") }
-                        )
-                        FilterChip(
-                            selected = subgroupFilter == "2",
-                            onClick = { onSubgroupFilterChange("2") },
-                            label = { Text("2 подгр.") }
-                        )
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            FilterChip(selected = weekFilter == "all", border = scheduleFilterBorder(weekFilter == "all"), onClick = { weekFilter = "all" },
+                                label = { Text("Обе нед.") }, colors = filterColors)
+                            FilterChip(selected = weekFilter == "odd", border = scheduleFilterBorder(weekFilter == "odd"), onClick = { weekFilter = "odd" },
+                                label = { Text(if (currentParity == "odd") "Нечёт. •" else "Нечёт.") }, colors = filterColors)
+                            FilterChip(selected = weekFilter == "even", border = scheduleFilterBorder(weekFilter == "even"), onClick = { weekFilter = "even" },
+                                label = { Text(if (currentParity == "even") "Чёт. •" else "Чёт.") }, colors = filterColors)
+                        }
+                        HorizontalDivider(color = scheme.onSurface.copy(alpha = 0.10f))
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            FilterChip(selected = subgroupFilter == "all", border = scheduleFilterBorder(subgroupFilter == "all"), onClick = { onSubgroupFilterChange("all") },
+                                label = { Text("Вся группа") }, colors = filterColors)
+                            FilterChip(selected = subgroupFilter == "1", border = scheduleFilterBorder(subgroupFilter == "1"), onClick = { onSubgroupFilterChange("1") },
+                                label = { Text("1 подгр.") }, colors = filterColors)
+                            FilterChip(selected = subgroupFilter == "2", border = scheduleFilterBorder(subgroupFilter == "2"), onClick = { onSubgroupFilterChange("2") },
+                                label = { Text("2 подгр.") }, colors = filterColors)
+                        }
                     }
                 }
-
                 ScheduleDiffBanner(
                     changes = diffChanges,
                     onClear = onClearDiff,
@@ -2559,7 +3313,7 @@ private fun ScheduleScreen(
 
                 if (schedule.isEmpty()) {
                     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        Text(if (isLoading) "Загрузка..." else "Нажми обновить сверху")
+                        Text(if (isLoading) "Загрузка..." else "Нажми обновить сверху", modifier = Modifier.lightForegroundPlate(10.dp))
                     }
                 } else {
                     val pagerScope = rememberCoroutineScope()
@@ -2630,17 +3384,17 @@ private fun ScheduleScreen(
                                                     ) {
                                                         HorizontalDivider(
                                                             modifier = Modifier.weight(1f),
-                                                            color = TechColors.Border
+                                                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.17f)
                                                         )
                                                         Text(
                                                             text = gapLabel,
                                                             style = MaterialTheme.typography.labelSmall,
-                                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                            color = glassSecondaryInk(0.76f),
                                                             modifier = Modifier.padding(horizontal = 10.dp)
                                                         )
                                                         HorizontalDivider(
                                                             modifier = Modifier.weight(1f),
-                                                            color = TechColors.Border
+                                                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.17f)
                                                         )
                                                     }
                                                 }
@@ -2659,4 +3413,13 @@ private fun ScheduleScreen(
             }
         }
     }
+}
+
+@Composable
+internal fun scheduleFilterBorder(selected: Boolean): androidx.compose.foundation.BorderStroke? {
+    val scheme = MaterialTheme.colorScheme
+    return if (scheme.surface.luminance() > 0.45f) {
+        androidx.compose.foundation.BorderStroke(1.dp, if (selected) lightControlAccent(LocalAppPalette.current.primary).copy(alpha = 0.82f)
+            else Color(0xFFABBCC7).copy(alpha = 0.86f))
+    } else FilterChipDefaults.filterChipBorder(enabled = true, selected = selected)
 }

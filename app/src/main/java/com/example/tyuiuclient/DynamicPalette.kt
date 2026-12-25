@@ -46,6 +46,7 @@ object DynamicPaletteEngine {
         5 -> AppAccentPalette(Color(0xFF2DD4BF), Color(0xFFA855F7))
         6 -> AppAccentPalette(Color(0xFF60A5FA), Color(0xFFC084FC))
         7 -> AppAccentPalette(Color(0xFF10B981), Color(0xFF38BDF8))
+        LAVA_LAMP_BG_MODE -> AppAccentPalette(Color(0xFFFB7185), Color(0xFFF59E0B))
         else -> AppAccentPalette(Color(0xFF38BDF8), Color(0xFFA855F7))
     }
 

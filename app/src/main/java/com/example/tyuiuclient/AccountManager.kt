@@ -42,6 +42,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
@@ -102,8 +103,8 @@ fun AccountSwitcherSheet(
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
-        containerColor = Color(0xFF111722),
-        contentColor = TechColors.TextPrimary
+        containerColor = if (MaterialTheme.colorScheme.surface.luminance() > 0.45f) MaterialTheme.colorScheme.surface else Color(0xFF111722),
+        contentColor = MaterialTheme.colorScheme.onSurface
     ) {
         Column(
             modifier = Modifier
@@ -177,7 +178,7 @@ fun AccountSwitcherSheet(
                             Icon(
                                 imageVector = Icons.Default.Check,
                                 contentDescription = "Активный",
-                                tint = palette.primary,
+                                tint = MaterialTheme.colorScheme.primary,
                                 modifier = Modifier.padding(horizontal = 6.dp)
                             )
                         } else if (accounts.size > 1) {

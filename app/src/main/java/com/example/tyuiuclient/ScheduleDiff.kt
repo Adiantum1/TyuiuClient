@@ -1,7 +1,6 @@
 package com.example.tyuiuclient
 
 import android.content.Context
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
@@ -9,13 +8,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.text.SpanStyle
-import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
-import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -252,6 +247,7 @@ object ScheduleDiffStorage {
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ScheduleDiffBanner(
     changes: List<LessonChange>,
@@ -263,180 +259,140 @@ fun ScheduleDiffBanner(
     val changed = changes.count { it.type == LessonDiffType.CHANGED }
     val removed = changes.count { it.type == LessonDiffType.REMOVED }
 
-    val summary = buildList {
-        if (added > 0) add("+$added доб.")
-        if (changed > 0) add("~$changed изм.")
-        if (removed > 0) add("-$removed убр.")
-    }.joinToString(" • ")
-
-    Surface(
-        shape = RoundedCornerShape(12.dp),
-        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
-        modifier = modifier.fillMaxWidth()
+    SecondaryGlassCard(
+        modifier = modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(16.dp),
+        accent = MaterialTheme.colorScheme.primary
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 6.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
+        Column(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 7.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
-            Text(
-                text = "Изменения: $summary",
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurface
-            )
-            TextButton(
-                onClick = onClear,
-                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Text("Скрыть", style = MaterialTheme.typography.labelMedium)
+                Text(
+                    text = "Изменения расписания",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.weight(1f)
+                )
+                TextButton(
+                    onClick = onClear,
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
+                ) {
+                    Text("Скрыть", style = MaterialTheme.typography.labelMedium)
+                }
+            }
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                if (added > 0) SecondaryStatusChip("+$added добавлено", Color(0xFFFFCA28))
+                if (changed > 0) SecondaryStatusChip("~$changed изменено", Color(0xFF66BB6A))
+                if (removed > 0) SecondaryStatusChip("−$removed убрано", MaterialTheme.colorScheme.error)
             }
         }
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun DiffLessonCard(
     item: DisplayLessonItem,
     bgMode: Int,
     modifier: Modifier = Modifier
 ) {
-    val baseSurface = if (bgMode == 0) TechColors.SurfaceSolid else TechColors.Surface
-
-    val containerColor = when (item.diffType) {
-        LessonDiffType.REMOVED -> Color(0xFF3A1418) // приглушённый красный фон
-        else -> baseSurface
+    // All status information remains legible over the glass: the lesson text is
+    // never covered by a decorative overlay, even when a lesson was removed.
+    val statusColor = when (item.diffType) {
+        LessonDiffType.REMOVED -> MaterialTheme.colorScheme.error
+        LessonDiffType.ADDED -> Color(0xFFFFCA28)
+        LessonDiffType.CHANGED -> Color(0xFF66BB6A)
+        null -> MaterialTheme.colorScheme.primary
+    }
+    val statusLabel = when (item.diffType) {
+        LessonDiffType.REMOVED -> "Убрали"
+        LessonDiffType.ADDED -> "Добавили"
+        LessonDiffType.CHANGED -> "Изменили"
+        null -> null
+    }
+    val weekLabel = when (item.week) {
+        "odd" -> "Нечётная"
+        "even" -> "Чётная"
+        else -> null
+    }
+    val subgroupLabel = when (item.subgroup) {
+        "1" -> "1 подгруппа"
+        "2" -> "2 подгруппа"
+        else -> null
     }
 
-    val border: BorderStroke = when (item.diffType) {
-        LessonDiffType.REMOVED -> BorderStroke(1.5.dp, Color(0xFFD32F2F))
-        LessonDiffType.CHANGED -> BorderStroke(1.5.dp, Color(0xFF4CAF50))
-        LessonDiffType.ADDED -> BorderStroke(1.5.dp, Color(0xFFFFCA28))
-        null -> techCardBorder()
-    }
-
-    Card(
-        shape = RoundedCornerShape(16.dp),
-        border = border,
-        colors = CardDefaults.cardColors(containerColor = containerColor),
+    SecondaryGlassCard(
+        shape = RoundedCornerShape(18.dp),
+        accent = if (item.diffType != null) statusColor else null,
+        frosted = bgMode != 0,
         modifier = modifier.fillMaxWidth()
     ) {
-        Box(modifier = Modifier.fillMaxWidth()) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(14.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp)
+        Column(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+                itemVerticalAlignment = Alignment.CenterVertically
             ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = item.time,
-                        style = MaterialTheme.typography.labelLarge,
-                        color = when (item.diffType) {
-                            LessonDiffType.REMOVED -> Color(0xFFEF9A9A)
-                            LessonDiffType.ADDED -> Color(0xFFFFD54F)
-                            LessonDiffType.CHANGED -> Color(0xFF81C784)
-                            null -> MaterialTheme.colorScheme.primary
-                        },
-                        fontWeight = FontWeight.Bold
-                    )
+                Text(
+                    text = item.time,
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    fontWeight = FontWeight.SemiBold
+                )
+                if (statusLabel != null) SecondaryStatusChip(statusLabel, statusColor)
+            }
 
-                    if (item.diffType == LessonDiffType.CHANGED) {
-                        Surface(
-                            shape = RoundedCornerShape(6.dp),
-                            color = Color(0xFF4CAF50).copy(alpha = 0.18f)
-                        ) {
-                            Text(
-                                text = "NEW",
-                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
-                                color = Color(0xFF81C784),
-                                fontWeight = FontWeight.Bold,
-                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                            )
-                        }
-                    }
-                }
-
-                when (item.diffType) {
-                    LessonDiffType.CHANGED -> {
+            when (item.diffType) {
+                LessonDiffType.CHANGED -> {
+                    if (item.oldRaw.isNotBlank()) {
                         Text(
-                            text = buildAnnotatedString {
-                                withStyle(
-                                    SpanStyle(
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f),
-                                        textDecoration = TextDecoration.LineThrough
-                                    )
-                                ) {
-                                    append(item.oldRaw)
-                                }
-                                withStyle(
-                                    SpanStyle(
-                                        color = Color(0xFF66BB6A),
-                                        fontWeight = FontWeight.Bold
-                                    )
-                                ) {
-                                    append("  →  ")
-                                }
-                                withStyle(
-                                    SpanStyle(
-                                        color = MaterialTheme.colorScheme.onSurface,
-                                        fontWeight = FontWeight.Medium
-                                    )
-                                ) {
-                                    append(item.raw)
-                                }
-                            },
-                            style = MaterialTheme.typography.bodyMedium
-                        )
-                    }
-
-                    LessonDiffType.REMOVED -> {
-                        Text(
-                            text = item.raw,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = Color(0xFFFFCDD2).copy(alpha = 0.55f),
+                            text = item.oldRaw,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                             textDecoration = TextDecoration.LineThrough
                         )
                     }
-
-                    else -> {
-                        Text(
-                            text = item.raw,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                    }
+                    Text(
+                        text = item.raw,
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        fontWeight = FontWeight.Medium
+                    )
                 }
+                LessonDiffType.REMOVED -> Text(
+                    text = item.raw,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textDecoration = TextDecoration.LineThrough
+                )
+                else -> Text(
+                    text = item.raw,
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    fontWeight = FontWeight.Medium
+                )
             }
 
-            // Для убранной пары: красная линия другого оттенка по центру + надпись «Убрали»
-            if (item.diffType == LessonDiffType.REMOVED) {
-                Box(
-                    modifier = Modifier.matchParentSize(),
-                    contentAlignment = Alignment.Center
+            if (weekLabel != null || subgroupLabel != null) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    HorizontalDivider(
-                        thickness = 2.dp,
-                        color = Color(0xFFFF6B6B)
-                    )
-                    Surface(
-                        shape = RoundedCornerShape(8.dp),
-                        color = Color(0xFF5C151B),
-                        border = BorderStroke(1.dp, Color(0xFFFF6B6B))
-                    ) {
-                        Text(
-                            text = "Убрали",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = Color(0xFFFFEBEE),
-                            fontWeight = FontWeight.Bold,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 2.dp)
-                        )
-                    }
+                    weekLabel?.let { SecondaryStatusChip(it, MaterialTheme.colorScheme.secondary) }
+                    subgroupLabel?.let { SecondaryStatusChip(it, MaterialTheme.colorScheme.secondary) }
                 }
             }
         }

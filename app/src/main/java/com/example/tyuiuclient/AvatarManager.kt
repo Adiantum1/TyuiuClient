@@ -47,6 +47,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -278,7 +279,7 @@ fun AccountAvatar(
         } else {
             Text(
                 text = initials,
-                color = Color.White,
+                color = if (MaterialTheme.colorScheme.surface.luminance() > 0.45f && (palette.primary.luminance() + palette.secondary.luminance()) / 2f > 0.30f) Color(0xFF17242E) else Color.White,
                 fontWeight = FontWeight.Bold,
                 style = if (size >= 48.dp) MaterialTheme.typography.titleMedium else MaterialTheme.typography.labelMedium
             )
@@ -323,7 +324,7 @@ fun AvatarCropDialog(
     ) {
         Surface(
             shape = RoundedCornerShape(24.dp),
-            color = Color(0xFF111722),
+            color = if (MaterialTheme.colorScheme.surface.luminance() > 0.45f) MaterialTheme.colorScheme.surface else Color(0xFF111722),
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp)
@@ -337,7 +338,7 @@ fun AvatarCropDialog(
                     text = title,
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold,
-                    color = TechColors.TextPrimary
+                    color = MaterialTheme.colorScheme.onSurface
                 )
                 Text(
                     text = "Двигайте и масштабируйте фото двумя пальцами",

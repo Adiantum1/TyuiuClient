@@ -7,6 +7,10 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.CalendarToday
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Schedule
+import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.*
@@ -60,14 +64,15 @@ fun PortfolioScreen(
     var showAddDialog by remember { mutableStateOf(false) }
     var itemToDelete by remember { mutableStateOf<PortfolioItem?>(null) }
 
-    val cardColor = if (bgMode == 0) TechColors.SurfaceSolid else TechColors.Surface
+    val frostedCards = bgMode != 0
 
     Scaffold(
         containerColor = Color.Transparent,
         topBar = {
-            TopAppBar(
-                title = { Text("Портфолио") },
-                navigationIcon = { TextButton(onClick = onBack) { Text("Назад") } },
+            SecondaryFloatingTopBar(
+                title = "Портфолио",
+                contentInset = SecondaryWideInset,
+                onBack = onBack,
                 actions = {
                     if (data != null && data.categories.isNotEmpty()) {
                         IconButton(onClick = { showAddDialog = true }) {
@@ -75,10 +80,10 @@ fun PortfolioScreen(
                         }
                     }
                     IconButton(onClick = onRefresh, enabled = !isLoading) {
-                        Icon(Icons.Default.Refresh, contentDescription = "Обновить")
+                        if (isLoading) CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
+                        else Icon(Icons.Default.Refresh, contentDescription = "Обновить")
                     }
                 },
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent)
             )
         }
     ) { innerPadding ->
@@ -91,12 +96,13 @@ fun PortfolioScreen(
         ) {
             when {
                 isLoading && data == null -> {
-                    CircularProgressIndicator(modifier = Modifier.align(Alignment.Center))
+                    CircularProgressIndicator(modifier = Modifier.align(Alignment.Center).lightForegroundPlate(10.dp))
                 }
                 errorText != null && data == null -> {
                     Column(
                         modifier = Modifier
                             .align(Alignment.Center)
+                            .lightForegroundPlate()
                             .padding(24.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(12.dp)
@@ -109,6 +115,7 @@ fun PortfolioScreen(
                     Column(
                         modifier = Modifier
                             .align(Alignment.Center)
+                            .lightForegroundPlate()
                             .padding(24.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(12.dp)
@@ -123,7 +130,7 @@ fun PortfolioScreen(
                     val grouped = remember(data.items) { data.items.groupBy { it.category } }
                     LazyColumn(
                         modifier = Modifier.fillMaxSize(),
-                        contentPadding = PaddingValues(16.dp),
+                        contentPadding = secondaryListPadding(),
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         if (errorText != null) {
@@ -133,18 +140,14 @@ fun PortfolioScreen(
                         }
                         grouped.forEach { (category, list) ->
                             item(key = "cat_$category") {
-                                Text(
-                                    text = "$category (${list.size})",
-                                    style = MaterialTheme.typography.titleSmall,
-                                    color = MaterialTheme.colorScheme.primary,
-                                    fontWeight = FontWeight.Bold,
-                                    modifier = Modifier.padding(top = 6.dp, bottom = 2.dp)
+                                SecondarySectionHeading(
+                                    title = "$category (${list.size})"
                                 )
                             }
                             items(list, key = { it.id }) { item ->
                                 PortfolioItemCard(
                                     item = item,
-                                    cardColor = cardColor,
+                                    frosted = frostedCards,
                                     onClick = { onOpenUrl(item.title, item.viewUrl) },
                                     onDelete = { itemToDelete = item }
                                 )
@@ -208,89 +211,94 @@ fun PortfolioScreen(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun PortfolioItemCard(
     item: PortfolioItem,
-    cardColor: Color,
+    frosted: Boolean,
     onClick: () -> Unit,
     onDelete: () -> Unit
 ) {
+    val accepted = item.statusCode.contains("success", ignoreCase = true) ||
+        item.statusText.contains("Принято", ignoreCase = true)
+    val reviewing = item.statusCode.contains("check", ignoreCase = true) ||
+        item.statusText.contains("проверк", ignoreCase = true)
     val statusColor = when {
-        item.statusCode.contains("success", ignoreCase = true) ||
-                item.statusText.contains("Принято", ignoreCase = true) -> Color(0xFF4CAF50)
-        item.statusCode.contains("check", ignoreCase = true) ||
-                item.statusText.contains("проверк", ignoreCase = true) -> Color(0xFFFFB74D)
+        accepted -> Color(0xFF66C77A)
+        reviewing -> Color(0xFFFFB74D)
         else -> MaterialTheme.colorScheme.error
     }
+    val statusIcon = when {
+        accepted -> Icons.Default.CheckCircle
+        reviewing -> Icons.Default.Schedule
+        else -> Icons.Default.ErrorOutline
+    }
 
-    Card(
-        shape = RoundedCornerShape(16.dp),
-        border = techCardBorder(),
-        colors = CardDefaults.cardColors(containerColor = cardColor),
+    SecondaryGlassCard(
+        frosted = frosted,
         modifier = Modifier
             .fillMaxWidth()
             .clickable(onClick = onClick)
     ) {
-        Column(modifier = Modifier.padding(14.dp)) {
+        Column(
+            modifier = Modifier.fillMaxWidth().padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(9.dp)
+        ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+                verticalAlignment = Alignment.Top,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Text(
-                    text = item.statusText.ifBlank { "Без статуса" },
-                    style = MaterialTheme.typography.labelMedium,
-                    color = statusColor,
-                    fontWeight = FontWeight.Bold
-                )
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text(
-                        text = item.date,
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        text = item.title,
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface
                     )
-                    if (item.canDelete) {
-                        IconButton(
-                            onClick = onDelete,
-                            modifier = Modifier.size(32.dp)
-                        ) {
-                            Icon(
-                                Icons.Default.Delete,
-                                contentDescription = "Удалить",
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(18.dp)
-                            )
-                        }
+                    if (item.activity.isNotBlank()) {
+                        Text(
+                            text = item.activity,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
                     }
                 }
-            }
-
-            Spacer(Modifier.height(4.dp))
-            Text(
-                text = item.title,
-                style = MaterialTheme.typography.bodyMedium,
-                fontWeight = FontWeight.SemiBold
-            )
-
-            if (item.activity.isNotBlank()) {
-                Spacer(Modifier.height(3.dp))
-                Text(
-                    text = item.activity,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+                if (item.canDelete) {
+                    IconButton(onClick = onDelete, modifier = Modifier.size(44.dp)) {
+                        Icon(Icons.Default.Delete, contentDescription = "Удалить",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(20.dp))
+                    }
+                }
             }
 
             val meta = listOf(item.documentType, item.level)
                 .filter { it.isNotBlank() }
                 .joinToString(" • ")
             if (meta.isNotBlank()) {
-                Spacer(Modifier.height(4.dp))
                 Text(
                     text = meta,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.secondary
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
+            }
+
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                SecondaryStatusChip(
+                    text = item.statusText.ifBlank { "Без статуса" },
+                    color = statusColor,
+                    icon = statusIcon
+                )
+                if (item.date.isNotBlank()) {
+                    SecondaryStatusChip(
+                        text = item.date,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        icon = Icons.Default.CalendarToday
+                    )
+                }
             }
         }
     }

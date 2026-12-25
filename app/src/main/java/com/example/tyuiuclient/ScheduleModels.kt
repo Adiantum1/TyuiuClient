@@ -37,7 +37,12 @@ data class AssignmentDetail(
     val title: String,
     val description: String,
     val statusRows: List<Pair<String, String>>,
-    val url: String
+    val url: String,
+    val summary: AssignmentSummary = AssignmentSummary(),
+    val descriptionFiles: List<AssignmentDescriptionLink> = emptyList(),
+    val descriptionInlineLinks: List<AssignmentInlineLink> = emptyList(),
+    val comments: List<AssignmentComments> = emptyList(),
+    val submissionFileRows: List<AssignmentSubmissionFileRow> = emptyList()
 )
 
 data class CourseGradeOverview(
@@ -52,7 +57,8 @@ data class GradeItem(
     val grade: String,
     val range: String,
     val percentage: String,
-    val isTotal: Boolean
+    val isTotal: Boolean,
+    val activityUrl: String = ""
 )
 
 data class UpcomingEvent(

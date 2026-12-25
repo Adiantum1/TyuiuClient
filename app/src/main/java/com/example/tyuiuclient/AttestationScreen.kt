@@ -5,6 +5,7 @@ import android.provider.OpenableColumns
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
@@ -14,14 +15,17 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -45,7 +49,7 @@ private data class RankedStudent(
     val isCurrentUser: Boolean
 )
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun AttestationScreen(
     currentUserFullName: String,
@@ -54,7 +58,7 @@ fun AttestationScreen(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val cardColor = if (bgMode == 0) TechColors.SurfaceSolid else TechColors.Surface
+    val frostedCards = bgMode != 0
 
     var records by remember { mutableStateOf<List<AttestationRecord>>(emptyList()) }
     var selectedRecordId by remember { mutableStateOf<String?>(null) } // null = Сводка (все атт.)
@@ -170,9 +174,10 @@ fun AttestationScreen(
     Scaffold(
         containerColor = Color.Transparent,
         topBar = {
-            TopAppBar(
-                title = { Text("Аттестация") },
-                navigationIcon = { TextButton(onClick = onBack) { Text("Назад") } },
+            SecondaryFloatingTopBar(
+                title = "Аттестация",
+                contentInset = SecondaryWideInset,
+                onBack = onBack,
                 actions = {
                     IconButton(onClick = {
                         filePicker.launch(
@@ -186,7 +191,6 @@ fun AttestationScreen(
                         Icon(Icons.Default.Add, contentDescription = "Загрузить Excel")
                     }
                 },
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent)
             )
         }
     ) { innerPadding ->
@@ -196,34 +200,51 @@ fun AttestationScreen(
                 .padding(innerPadding)
         ) {
             if (errorText != null) {
-                Text(
-                    text = errorText!!,
-                    color = MaterialTheme.colorScheme.error,
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
-                )
+                SecondaryGlassCard(
+                    modifier = Modifier.fillMaxWidth().padding(start = SecondaryWideInset, end = SecondaryWideInset, bottom = 4.dp),
+                    accent = MaterialTheme.colorScheme.error
+                ) {
+                    Text(
+                        text = errorText!!,
+                        color = MaterialTheme.colorScheme.error,
+                        style = MaterialTheme.typography.bodyMedium,
+                        modifier = Modifier.padding(12.dp)
+                    )
+                }
             }
 
             if (records.isEmpty()) {
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(12.dp),
-                        modifier = Modifier.padding(24.dp)
+                    SecondaryGlassCard(
+                        modifier = Modifier.fillMaxWidth().padding(24.dp),
+                        shape = RoundedCornerShape(22.dp),
+                        accent = MaterialTheme.colorScheme.primary,
+                        frosted = frostedCards
                     ) {
-                        Text(
-                            "Загрузи Excel-ведомость (.xls или .xlsx) с баллами аттестации",
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        Button(onClick = {
-                            filePicker.launch(
-                                arrayOf(
-                                    "application/vnd.ms-excel",
-                                    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-                                    "*/*"
-                                )
+                        Column(
+                            verticalArrangement = Arrangement.spacedBy(14.dp),
+                            modifier = Modifier.fillMaxWidth().padding(20.dp)
+                        ) {
+                            Icon(Icons.Default.FolderOpen, contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(36.dp))
+                            Text("Баллы аттестации", style = MaterialTheme.typography.headlineSmall,
+                                fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface)
+                            Text(
+                                "Загрузи Excel-ведомость (.xls или .xlsx), чтобы увидеть оценки и рейтинг группы.",
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                style = MaterialTheme.typography.bodyMedium
                             )
-                        }) {
-                            Text("Выбрать файл")
+                            Button(onClick = {
+                                filePicker.launch(
+                                    arrayOf(
+                                        "application/vnd.ms-excel",
+                                        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                                        "*/*"
+                                    )
+                                )
+                            }, modifier = Modifier.fillMaxWidth()) {
+                                Text("Выбрать файл")
+                            }
                         }
                     }
                 }
@@ -232,13 +253,15 @@ fun AttestationScreen(
 
             // Полоса выбора аттестаций (Сводка + загруженные файлы)
             LazyRow(
-                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
+                contentPadding = PaddingValues(start = SecondaryWideInset, end = SecondaryWideInset, bottom = 4.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 if (records.size > 1) {
                     item {
                         FilterChip(
+                            colors = attestationChipColors(),
                             selected = selectedRecordId == null,
+                            border = attestationChipBorder(selectedRecordId == null),
                             onClick = { selectedRecordId = null },
                             label = { Text("Сводка (${records.size})") }
                         )
@@ -246,13 +269,16 @@ fun AttestationScreen(
                 }
                 items(records, key = { it.id }) { rec ->
                     FilterChip(
+                        colors = attestationChipColors(),
                         selected = selectedRecordId == rec.id,
+                            border = attestationChipBorder(selectedRecordId == rec.id),
                         onClick = { selectedRecordId = rec.id },
                         label = { Text(rec.title) },
                         trailingIcon = {
                             Icon(
                                 Icons.Default.Delete,
                                 contentDescription = "Удалить",
+                                tint = if (MaterialTheme.colorScheme.surface.luminance() > 0.45f) Color(0xFF65121D) else LocalContentColor.current,
                                 modifier = Modifier
                                     .size(16.dp)
                                     .clickable {
@@ -277,53 +303,65 @@ fun AttestationScreen(
                 val passingCount = mySubjects.count { AttestationGrading.evaluate(it.score, it.maxScore).grade >= 3 }
                 val failingCount = mySubjects.size - passingCount
 
-                Card(
-                    shape = RoundedCornerShape(16.dp),
-                    border = techCardBorder(),
-                    colors = CardDefaults.cardColors(containerColor = cardColor),
+                val overallColor = gradeColor(overallGrade.grade)
+                SecondaryGlassCard(
+                    shape = RoundedCornerShape(20.dp),
+                    accent = MaterialTheme.colorScheme.primary,
+                    frosted = frostedCards,
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 16.dp, vertical = 6.dp)
-                        .clickable { showStudentPicker = true }
+                        .clickable(onClickLabel = "Выбрать студента") { showStudentPicker = true }
                 ) {
-                    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Column(modifier = Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Text(
-                                text = myRank.fullName,
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.Bold,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f)
-                            )
-                            Text(
-                                text = "${myRank.rank} место из ${rankedStudents.size}",
-                                style = MaterialTheme.typography.labelLarge,
-                                color = MaterialTheme.colorScheme.primary,
-                                fontWeight = FontWeight.Bold
-                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("Сводка студента", style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text(myRank.fullName, style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface)
+                            }
+                            Icon(Icons.Default.KeyboardArrowDown, contentDescription = "Сменить студента",
+                                tint = MaterialTheme.colorScheme.primary)
                         }
-                        Row(
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                            itemVerticalAlignment = Alignment.CenterVertically
+                        ) {
+                            SecondaryStatusChip("${myRank.rank} место из ${rankedStudents.size}", MaterialTheme.colorScheme.primary)
+                            SecondaryStatusChip("${overallGrade.grade} · ${overallGrade.label}", overallColor)
+                        }
+                        FlowRow(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            itemVerticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
-                                text = "Баллы: ${fmtNum(myRank.totalScore)} / ${fmtNum(myRank.totalMax)} (${String.format(Locale.US, "%.1f", myRank.percent)}%)",
-                                style = MaterialTheme.typography.bodyMedium
+                                text = "${fmtNum(myRank.totalScore)} / ${fmtNum(myRank.totalMax)} б.",
+                                style = MaterialTheme.typography.titleLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurface
                             )
                             Text(
-                                text = "${overallGrade.grade} (${overallGrade.label})",
+                                text = "${String.format(Locale.US, "%.1f", myRank.percent)}%",
                                 style = MaterialTheme.typography.bodyMedium,
-                                fontWeight = FontWeight.Bold,
-                                color = gradeColor(overallGrade.grade)
+                                color = overallColor,
+                                fontWeight = FontWeight.SemiBold
                             )
                         }
+                        LinearProgressIndicator(
+                            progress = { (myRank.percent / 100.0).toFloat().coerceIn(0f, 1f) },
+                            color = overallColor,
+                            trackColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.1f),
+                            modifier = Modifier.fillMaxWidth().height(5.dp)
+                        )
                         Text(
-                            text = "Проходит (≥61%): $passingCount • Не хватает: $failingCount • Нажми, чтобы сменить студента",
+                            text = "Проходит (≥61%): $passingCount   •   Не хватает: $failingCount",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -332,19 +370,24 @@ fun AttestationScreen(
             }
 
             // Переключатель: Мои предметы / Рейтинг группы
-            Row(
+            FlowRow(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp, vertical = 4.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
             ) {
                 FilterChip(
+                    colors = attestationChipColors(),
                     selected = viewTab == 0,
+                            border = attestationChipBorder(viewTab == 0),
                     onClick = { viewTab = 0 },
                     label = { Text("Предметы (${mySubjects.size})") }
                 )
                 FilterChip(
+                    colors = attestationChipColors(),
                     selected = viewTab == 1,
+                            border = attestationChipBorder(viewTab == 1),
                     onClick = { viewTab = 1 },
                     label = { Text("Рейтинг группы (${rankedStudents.size})") }
                 )
@@ -357,7 +400,7 @@ fun AttestationScreen(
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     items(mySubjects, key = { it.name }) { subj ->
-                        SubjectScoreCard(subj = subj, cardColor = cardColor)
+                        SubjectScoreCard(subj = subj, frosted = frostedCards)
                     }
                 }
             } else {
@@ -368,14 +411,10 @@ fun AttestationScreen(
                 ) {
                     itemsIndexed(rankedStudents, key = { _, st -> st.fullName }) { _, st ->
                         val g = AttestationGrading.evaluate(st.totalScore, st.totalMax)
-                        Card(
-                            shape = RoundedCornerShape(14.dp),
-                            border = techCardBorder(),
-                            colors = CardDefaults.cardColors(
-                                containerColor = if (st.isCurrentUser) {
-                                    MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)
-                                } else cardColor
-                            ),
+                        SecondaryGlassCard(
+                            shape = RoundedCornerShape(16.dp),
+                            accent = if (st.isCurrentUser) MaterialTheme.colorScheme.primary else null,
+                            frosted = frostedCards && st.isCurrentUser,
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clickable {
@@ -394,16 +433,15 @@ fun AttestationScreen(
                                     text = "#${st.rank}",
                                     style = MaterialTheme.typography.titleSmall,
                                     fontWeight = FontWeight.Bold,
-                                    color = if (st.rank <= 5) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.width(34.dp)
+                                    color = if (st.isCurrentUser || st.rank <= 5) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.widthIn(min = 40.dp).padding(end = 4.dp)
                                 )
                                 Text(
                                     text = st.fullName,
                                     style = MaterialTheme.typography.bodyMedium,
                                     fontWeight = if (st.isCurrentUser) FontWeight.Bold else FontWeight.Normal,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f)
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.weight(1f).padding(end = 10.dp)
                                 )
                                 Column(horizontalAlignment = Alignment.End) {
                                     Text(
@@ -451,8 +489,9 @@ fun AttestationScreen(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun SubjectScoreCard(subj: CombinedSubjectRow, cardColor: Color) {
+private fun SubjectScoreCard(subj: CombinedSubjectRow, frosted: Boolean) {
     val grade = AttestationGrading.evaluate(subj.score, subj.maxScore)
     val color = gradeColor(grade.grade)
 
@@ -478,81 +517,96 @@ private fun SubjectScoreCard(subj: CombinedSubjectRow, cardColor: Color) {
         )
     }
 
-    Card(
-        shape = RoundedCornerShape(16.dp),
-        border = techCardBorder(),
-        colors = CardDefaults.cardColors(containerColor = cardColor),
+    SecondaryGlassCard(
+        shape = RoundedCornerShape(18.dp),
+        accent = color,
+        frosted = frosted,
         modifier = Modifier.fillMaxWidth()
     ) {
-        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.Top
-            ) {
-                Text(
-                    text = subj.name,
-                    style = MaterialTheme.typography.bodyMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier.weight(1f)
-                )
-                Spacer(Modifier.width(8.dp))
-                Text(
-                    text = "${grade.grade} (${grade.label})",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = color,
-                    fontWeight = FontWeight.Bold
-                )
+        Column(modifier = Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
+            Text(
+                text = subj.name,
+                style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.onSurface,
+                fontWeight = FontWeight.SemiBold
+            )
+            if (subj.teacher.isNotBlank()) {
+                Text(subj.teacher, style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
-
-            Row(
+            FlowRow(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+                itemVerticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "${fmtNum(subj.score)} / ${fmtNum(subj.maxScore)} (${String.format(Locale.US, "%.1f", grade.percent)}%)",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.secondary,
-                    fontWeight = FontWeight.Medium
+                    text = "${fmtNum(subj.score)} / ${fmtNum(subj.maxScore)} б. (${String.format(Locale.US, "%.1f", grade.percent)}%)",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    fontWeight = FontWeight.SemiBold
                 )
-                Text(
-                    text = nextHint,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = color
-                )
+                SecondaryStatusChip("${grade.grade} · ${grade.label}", color)
             }
 
             LinearProgressIndicator(
                 progress = { (if (subj.maxScore > 0) (subj.score / subj.maxScore).toFloat() else 0f).coerceIn(0f, 1f) },
                 color = color,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(5.dp)
+                trackColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.10f),
+                modifier = Modifier.fillMaxWidth().height(5.dp)
             )
 
+            Text(nextHint, style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurface)
             if (subj.breakdown.size > 1) {
-                Text(
-                    text = subj.breakdown.joinToString("  •  ") { "${it.first}: ${it.second}" },
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    subj.breakdown.forEach { (tag, result) ->
+                        SecondaryStatusChip("$tag: $result", MaterialTheme.colorScheme.secondary)
+                    }
+                }
             }
 
-            Text(
-                text = if (subj.teacher.isNotBlank()) "$semHint • ${subj.teacher}" else semHint,
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
+            Text(semHint, style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
 }
 
+/** Selected standalone control: the raw accent is mixed into light matte glass, not dark UI ink. */
+internal fun attestationLightSelectedContainer(accent: Color): Color =
+    lerp(Color(0xFFF0F4F7), accent.copy(alpha = 1f), 0.18f).copy(alpha = 0.88f)
+
 @Composable
-private fun gradeColor(grade: Int): Color = when (grade) {
-    5 -> Color(0xFF4CAF50)
-    4 -> Color(0xFF42A5F5)
-    3 -> Color(0xFFFFB74D)
-    else -> MaterialTheme.colorScheme.error
+private fun attestationChipColors(): SelectableChipColors {
+    val colors = MaterialTheme.colorScheme
+    val light = colors.surface.luminance() > 0.45f
+    return FilterChipDefaults.filterChipColors(
+        containerColor = colors.surface.copy(alpha = 0.76f),
+        labelColor = colors.onSurface,
+        selectedContainerColor = if (light) attestationLightSelectedContainer(LocalAppPalette.current.primary)
+            else colors.primary.copy(alpha = 0.22f),
+        selectedLabelColor = colors.onSurface
+    )
+}
+
+@Composable
+private fun attestationChipBorder(selected: Boolean): BorderStroke? {
+    val colors = MaterialTheme.colorScheme
+    return if (selected && colors.surface.luminance() > 0.45f)
+        BorderStroke(1.dp, colors.primary.copy(alpha = 0.72f))
+    else FilterChipDefaults.filterChipBorder(enabled = true, selected = selected)
+}
+
+@Composable
+private fun gradeColor(grade: Int): Color {
+    val lightSurface = MaterialTheme.colorScheme.surface.luminance() > 0.45f
+    return when (grade) {
+        5 -> if (lightSurface) Color(0xFF1B5E20) else Color(0xFF81C784)
+        4 -> if (lightSurface) Color(0xFF0D47A1) else Color(0xFF90CAF9)
+        3 -> if (lightSurface) Color(0xFF854D00) else Color(0xFFFFCC80)
+        else -> MaterialTheme.colorScheme.error
+    }
 }
 
 private fun normalizeSubjectKey(name: String): String =

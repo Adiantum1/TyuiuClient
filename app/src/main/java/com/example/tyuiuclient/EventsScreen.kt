@@ -7,6 +7,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.CalendarToday
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Refresh
@@ -23,7 +24,7 @@ import androidx.compose.foundation.verticalScroll
 
 private fun eventKey(ev: UpcomingEvent): String = "${ev.title}|${ev.date}"
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun EventsScreen(
     events: List<UpcomingEvent>,
@@ -42,10 +43,10 @@ fun EventsScreen(
     Scaffold(
         containerColor = Color.Transparent,
         topBar = {
-            TopAppBar(
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent),
-                title = { Text("События") },
-                navigationIcon = { TextButton(onClick = onBack) { Text("Назад") } },
+            SecondaryFloatingTopBar(
+                title = "События",
+                contentInset = SecondaryWideInset,
+                onBack = onBack,
                 actions = {
                     IconButton(onClick = { editMode = !editMode }) {
                         Icon(
@@ -73,28 +74,26 @@ fun EventsScreen(
         ) {
             when {
                 isLoading && events.isEmpty() -> {
-                    CircularProgressIndicator(modifier = Modifier.align(Alignment.Center))
+                    CircularProgressIndicator(modifier = Modifier.align(Alignment.Center).lightForegroundPlate(10.dp))
                 }
                 errorText != null && events.isEmpty() -> {
                     Text(
                         text = errorText,
                         color = MaterialTheme.colorScheme.error,
-                        modifier = Modifier.align(Alignment.Center).padding(24.dp)
+                        modifier = Modifier.align(Alignment.Center).lightForegroundPlate().padding(24.dp)
                     )
                 }
                 events.isEmpty() -> {
-                    Text("Ближайших событий нет", modifier = Modifier.align(Alignment.Center))
+                    Text("Ближайших событий нет", modifier = Modifier.align(Alignment.Center).lightForegroundPlate(10.dp))
                 }
                 else -> {
                     LazyColumn(
                         modifier = Modifier.fillMaxSize(),
-                        contentPadding = PaddingValues(12.dp),
+                        contentPadding = secondaryListPadding(),
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         items(visibleEvents, key = { eventKey(it) }) { ev ->
-                            Card(
-                                border = techCardBorder(),
-                                colors = CardDefaults.cardColors(containerColor = TechColors.Surface),
+                            SecondaryGlassCard(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .clickable(enabled = !editMode) { onOpenEvent(ev) }
@@ -105,30 +104,26 @@ fun EventsScreen(
                                         .padding(16.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Row(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            horizontalArrangement = Arrangement.SpaceBetween
-                                        ) {
-                                            Text(
-                                                text = ev.type,
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = MaterialTheme.colorScheme.secondary,
-                                                fontWeight = FontWeight.SemiBold
-                                            )
-                                            if (ev.date.isNotBlank()) {
-                                                Text(
-                                                    text = ev.date,
-                                                    style = MaterialTheme.typography.labelSmall,
-                                                    color = MaterialTheme.colorScheme.primary
-                                                )
-                                            }
-                                        }
-                                        Spacer(Modifier.height(6.dp))
+                                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(9.dp)) {
                                         Text(
                                             text = ev.title,
-                                            style = MaterialTheme.typography.bodyMedium
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = MaterialTheme.colorScheme.onSurface
                                         )
+                                        FlowRow(
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            if (ev.type.isNotBlank()) {
+                                                SecondaryStatusChip(text = ev.type, color = MaterialTheme.colorScheme.secondary)
+                                            }
+                                            if (ev.date.isNotBlank()) {
+                                                SecondaryStatusChip(text = ev.date,
+                                                    color = MaterialTheme.colorScheme.primary,
+                                                    icon = Icons.Default.CalendarToday)
+                                            }
+                                        }
                                     }
                                     if (editMode) {
                                         IconButton(onClick = { onToggleHide(eventKey(ev)) }) {
@@ -141,19 +136,14 @@ fun EventsScreen(
 
                         if (editMode && hiddenEvents.isNotEmpty()) {
                             item {
-                                Text(
-                                    text = "Скрытые (${hiddenEvents.size})",
-                                    style = MaterialTheme.typography.labelLarge,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.padding(top = 12.dp, bottom = 4.dp)
+                                SecondarySectionHeading(
+                                    title = "Скрытые (${hiddenEvents.size})",
+                                    accent = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
                             items(hiddenEvents, key = { "hidden_${eventKey(it)}" }) { ev ->
-                                Card(
-                                    border = techCardBorder(),
-                                    colors = CardDefaults.cardColors(
-                                        containerColor = TechColors.Surface.copy(alpha = 0.45f)
-                                    ),
+                                SecondaryGlassCard(
+                                    frosted = false,
                                     modifier = Modifier.fillMaxWidth()
                                 ) {
                                     Row(

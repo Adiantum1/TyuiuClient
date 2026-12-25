@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
@@ -15,13 +16,16 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.MotionDurationScale
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
-import kotlin.math.PI
-import kotlin.math.cos
-import kotlin.math.sin
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import kotlin.coroutines.coroutineContext
 import kotlin.random.Random
 
 object TechColors {
@@ -39,6 +43,7 @@ object TechColors {
 @Composable
 fun TechTheme(
     palette: AppAccentPalette = AppAccentPalette(),
+    darkTheme: Boolean = true,
     content: @Composable () -> Unit
 ) {
     val animatedPrimary by androidx.compose.animation.animateColorAsState(
@@ -56,8 +61,8 @@ fun TechTheme(
         AppAccentPalette(primary = animatedPrimary, secondary = animatedSecondary)
     }
 
-    val colorScheme = remember(animatedPrimary, animatedSecondary) {
-        darkColorScheme(
+    val colorScheme = remember(animatedPrimary, animatedSecondary, darkTheme) {
+        if (darkTheme) darkColorScheme(
             primary = animatedPrimary,
             secondary = animatedSecondary,
             tertiary = TechColors.AccentGreen,
@@ -72,12 +77,35 @@ fun TechTheme(
             secondaryContainer = animatedSecondary.copy(alpha = 0.22f),
             onSecondaryContainer = animatedSecondary,
             outline = TechColors.Border
-        )
+        ) else {
+            val primary = themeAccentForSurface(animatedPrimary, false)
+            val secondary = themeAccentForSurface(animatedSecondary, false)
+            val tertiary = themeAccentForSurface(TechColors.AccentGreen, false)
+            lightColorScheme(
+                primary = primary, onPrimary = Color.White,
+                secondary = secondary, onSecondary = Color.White,
+                tertiary = tertiary, onTertiary = Color.White,
+                background = Color(0xFFF0F4F7), onBackground = LightGlassInk,
+                surface = Color(0xFFF7F9FA), onSurface = LightGlassInk,
+                surfaceVariant = Color(0xFFE2E9ED), onSurfaceVariant = Color(0xFF101A22),
+                primaryContainer = lightAccentTint(animatedPrimary, 0.22f),
+                onPrimaryContainer = primary,
+                secondaryContainer = lightAccentTint(animatedSecondary, 0.22f),
+                onSecondaryContainer = secondary,
+                tertiaryContainer = Color(0xFFDCEFE7), onTertiaryContainer = tertiary,
+                outline = Color(0xFF899CA9), outlineVariant = Color(0xFFC9D4DA),
+                surfaceContainerLowest = Color.White, surfaceContainerLow = Color(0xFFF2F6F8),
+                surfaceContainer = Color(0xFFE9EFF2), surfaceContainerHigh = Color(0xFFE2E9ED),
+                surfaceContainerHighest = Color(0xFFDBE4E9), surfaceTint = primary,
+                error = Color(0xFF65121D), onError = Color.White, errorContainer = Color(0xFFFFDAD9),
+                onErrorContainer = Color(0xFF640F18)
+            )
+        }
     }
 
     MaterialTheme(colorScheme = colorScheme) {
         CompositionLocalProvider(
-            LocalContentColor provides TechColors.TextPrimary,
+            LocalContentColor provides colorScheme.onSurface,
             LocalAppPalette provides dynamicPalette,
             content = content
         )
@@ -87,9 +115,10 @@ fun TechTheme(
 fun techCardBorder() = BorderStroke(1.dp, TechColors.Border)
 
 @Composable
-fun FractalBackground(
+internal fun FractalBackground(
     bgMode: Int,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    treeController: TreeSimulationController? = null
 ) {
     val baseBg = Brush.verticalGradient(
         colors = listOf(Color(0xFF0D1117), Color(0xFF101620), Color(0xFF090C10))
@@ -97,7 +126,7 @@ fun FractalBackground(
 
     when (bgMode) {
         1 -> RandomFractalsCanvas(baseBg = baseBg, modifier = modifier)
-        2 -> DigitalTreesEvolutionCanvas(baseBg = baseBg, modifier = modifier)
+        2 -> DigitalTreesEvolutionCanvas(baseBg = baseBg, modifier = modifier, controller = requireNotNull(treeController))
         else -> Box(modifier = modifier.fillMaxSize().background(baseBg))
     }
 }
@@ -105,13 +134,10 @@ fun FractalBackground(
 // ==================== РЕЖИМ 1: СЛУЧАЙНЫЕ ФРАКТАЛЫ + ПАПОРОТНИК ====================
 
 private data class FractalSeed(
-    val type: Int, // 0 = дерево, 1 = папоротник Барнсли, 2 = звёздная спираль
+    val type: Int, // 0 = Жюлиа, 1 = папоротник Барнсли, 2 = дракон Хейтуэя
     val color: Color,
-    val leftAngle: Float,
-    val rightAngle: Float,
-    val shrink: Float,
-    val rays: Int,
-    val fernPoints: List<Offset>
+    val fernPoints: List<Offset>,
+    val spawn: FractalSpawn?
 )
 
 private fun generateFractalSeed(cycle: Int): FractalSeed {
@@ -169,63 +195,59 @@ private fun generateFractalSeed(cycle: Int): FractalSeed {
     return FractalSeed(
         type = type,
         color = color,
-        leftAngle = 16f + rnd.nextFloat() * 22f,
-        rightAngle = 16f + rnd.nextFloat() * 22f,
-        shrink = 0.72f + rnd.nextFloat() * 0.08f,
-        rays = 5 + rnd.nextInt(4),
-        fernPoints = fernPoints
+        fernPoints = fernPoints,
+        spawn = when (type) {
+            0 -> randomFractalSpawn(MathematicalFractalKind.JULIA, rnd)
+            2 -> randomFractalSpawn(MathematicalFractalKind.DRAGON, rnd)
+            else -> null
+        }
     )
 }
 
 @Composable
 private fun RandomFractalsCanvas(baseBg: Brush, modifier: Modifier = Modifier) {
     var elapsedSec by remember { mutableFloatStateOf(0f) }
-
+    var reducedMotion by remember { mutableStateOf(false) }
     val isResumed = rememberIsLifecycleResumed()
     LaunchedEffect(isResumed) {
         if (!isResumed) return@LaunchedEffect
-        var lastTime = withFrameNanos { it }
+        var lastTime = 0L
+        val motion = coroutineContext[MotionDurationScale]
         while (true) {
+            reducedMotion = (motion?.scaleFactor ?: 1f) <= 0f
+            if (reducedMotion) {
+                lastTime = 0L
+                delay(250L)
+                continue
+            }
             withFrameNanos { now ->
-                val dt = (now - lastTime) / 1_000_000_000f
+                if (lastTime != 0L) {
+                    val dt = (now - lastTime) / 1_000_000_000f
+                    elapsedSec += dt.coerceAtMost(0.05f)
+                }
                 lastTime = now
-                elapsedSec += dt.coerceAtMost(0.05f)
             }
         }
     }
 
     val cycleDuration = 11f
-    val cycleIndex = (elapsedSec / cycleDuration).toInt()
+    val cycleIndex by remember { derivedStateOf { (elapsedSec / cycleDuration).toInt() } }
     val seed = remember(cycleIndex) { generateFractalSeed(cycleIndex) }
-
-    val t = (elapsedSec % cycleDuration) / cycleDuration
-    val growth = (t / 0.62f).coerceIn(0f, 1f)
-    val alpha = when {
-        t < 0.08f -> t / 0.08f
-        t > 0.84f -> ((1f - t) / 0.16f).coerceIn(0f, 1f)
-        else -> 1f
-    }
+    val reusablePath = remember { Path() }
 
     Box(modifier = modifier.fillMaxSize().background(baseBg)) {
         Canvas(modifier = Modifier.fillMaxSize()) {
             val w = size.width
             val h = size.height
-
+            val slotTime = elapsedSec % cycleDuration
+            val t = slotTime / cycleDuration
+            val growth = if (reducedMotion) 1f else (t / 0.62f).coerceIn(0f, 1f)
+            val alpha = if (reducedMotion) 1f else when {
+                t < 0.08f -> t / 0.08f
+                t > 0.84f -> ((1f - t) / 0.16f).coerceIn(0f, 1f)
+                else -> 1f
+            }
             when (seed.type) {
-                0 -> {
-                    drawBranch(
-                        start = Offset(w * 0.5f, h * 0.94f),
-                        length = h * 0.21f,
-                        angleDeg = -90f,
-                        depth = 7,
-                        growth = growth,
-                        leftAngle = seed.leftAngle,
-                        rightAngle = seed.rightAngle,
-                        shrink = seed.shrink,
-                        color = seed.color,
-                        alpha = alpha
-                    )
-                }
                 1 -> {
                     // Папоротник Барнсли
                     val count = (seed.fernPoints.size * growth).toInt().coerceAtMost(seed.fernPoints.size)
@@ -244,284 +266,36 @@ private fun RandomFractalsCanvas(baseBg: Brush, modifier: Modifier = Modifier) {
                         )
                     }
                 }
-                else -> {
-                    val center = Offset(w * 0.5f, h * 0.48f)
-                    val rot = elapsedSec * 7f
-                    for (i in 0 until seed.rays) {
-                        drawBranch(
-                            start = center,
-                            length = w * 0.20f,
-                            angleDeg = rot + i * (360f / seed.rays),
-                            depth = 5,
-                            growth = growth,
-                            leftAngle = seed.leftAngle,
-                            rightAngle = seed.rightAngle,
-                            shrink = seed.shrink,
-                            color = seed.color,
-                            alpha = alpha
-                        )
-                    }
+                else -> seed.spawn?.let {
+                    drawMathematicalFractal(it, seed.color, slotTime, reducedMotion, reusablePath)
                 }
             }
         }
-    }
-}
-
-private fun DrawScope.drawGlowLine(start: Offset, end: Offset, color: Color, alpha: Float, width: Float) {
-    drawLine(
-        color = color.copy(alpha = alpha * 0.16f),
-        start = start,
-        end = end,
-        strokeWidth = width * 3.2f,
-        cap = StrokeCap.Round
-    )
-    drawLine(
-        color = color.copy(alpha = alpha * 0.65f),
-        start = start,
-        end = end,
-        strokeWidth = width.coerceAtLeast(1.8f),
-        cap = StrokeCap.Round
-    )
-}
-
-private fun DrawScope.drawBranch(
-    start: Offset,
-    length: Float,
-    angleDeg: Float,
-    depth: Int,
-    growth: Float,
-    leftAngle: Float,
-    rightAngle: Float,
-    shrink: Float,
-    color: Color,
-    alpha: Float
-) {
-    if (depth <= 0 || growth <= 0.01f) return
-    val rad = angleDeg * (PI / 180.0)
-    val segProgress = (growth * 1.45f).coerceIn(0f, 1f)
-    val actualLen = length * segProgress
-    val end = Offset(
-        x = start.x + (cos(rad) * actualLen).toFloat(),
-        y = start.y + (sin(rad) * actualLen).toFloat()
-    )
-
-    // Кончики теперь не исчезают: минимальная яркость 0.55 и толщина 1.8px
-    val depthAlpha = alpha * (0.55f + 0.45f * (depth / 7f))
-    drawGlowLine(start, end, color, depthAlpha, (depth * 0.9f).coerceAtLeast(1.8f))
-
-    val nextGrowth = ((growth - 0.10f) / 0.90f).coerceIn(0f, 1f)
-    if (nextGrowth > 0f) {
-        drawBranch(end, length * shrink, angleDeg - leftAngle, depth - 1, nextGrowth, leftAngle, rightAngle, shrink, color, alpha)
-        drawBranch(end, length * shrink, angleDeg + rightAngle, depth - 1, nextGrowth, leftAngle, rightAngle, shrink, color, alpha)
     }
 }
 
 // ==================== РЕЖИМ 2: ЭВОЛЮЦИЯ ЦИФРОВЫХ ДЕРЕВЬЕВ (foo52ru) ====================
 
-private class DigitalTree(
-    val id: Int,
-    val genome: IntArray, // 16 генов * 4 направления (0..31: <16 = расти с этим геном)
-    val hue: Float,
-    var energy: Int = 260,
-    var age: Int = 0,
-    val maxAge: Int = 72 + Random.nextInt(22),
-    var cellCount: Int = 1
-)
-
-private class TreeCell(
-    val tree: DigitalTree,
-    var isShoot: Boolean,
-    var activeGene: Int,
-    var shootEnergy: Int = 0
-)
-
-private class FallingSeed(
-    var x: Int,
-    var y: Int,
-    val genome: IntArray,
-    val hue: Float
-)
-
-private class TreeWorld(val width: Int = 40, val height: Int = 64) {
-    val grid = arrayOfNulls<TreeCell>(width * height)
-    val trees = mutableListOf<DigitalTree>()
-    val seeds = mutableListOf<FallingSeed>()
-    private var nextId = 1
-
-    private val dx = intArrayOf(-1, 0, 1, 0) // Влево, Вверх, Вправо, Вниз
-    private val dy = intArrayOf(0, -1, 0, 1)
-
-    init {
-        seedInitialPopulation()
-    }
-
-    private fun makeStarterGenome(): IntArray {
-        val g = IntArray(64) { 20 + Random.nextInt(12) } // >15 = пусто
-        // Ген 0: вверх -> ген 1
-        g[0 * 4 + 1] = 1
-        // Ген 1: влево -> 2, вверх -> 3, вправо -> 2
-        g[1 * 4 + 0] = 2
-        g[1 * 4 + 1] = 3
-        g[1 * 4 + 2] = 2
-        // Ген 2: вверх -> 4
-        g[2 * 4 + 1] = 4
-        // Ген 3: влево -> 4, вверх -> 1, вправо -> 4
-        g[3 * 4 + 0] = 4
-        g[3 * 4 + 1] = 1
-        g[3 * 4 + 2] = 4
-        // Ген 4: просто отросток для семян
-        g[4 * 4 + 1] = 16
-        return g
-    }
-
-    private fun makeRandomGenome(): IntArray = IntArray(64) { Random.nextInt(32) }
-
-    private fun mutateGenome(parent: IntArray, parentHue: Float): Pair<IntArray, Float> {
-        val copy = parent.copyOf()
-        var hue = parentHue
-        // Шанс мутации 25%, как в ролике ТехноШамана
-        if (Random.nextFloat() < 0.25f) {
-            copy[Random.nextInt(64)] = Random.nextInt(32)
-            hue = (hue + (Random.nextFloat() * 34f - 17f) + 360f) % 360f
-        }
-        return copy to hue
-    }
-
-    private fun seedInitialPopulation() {
-        val spots = listOf(5, 13, 21, 29, 36)
-        spots.forEachIndexed { idx, x ->
-            val genome = if (idx % 2 == 0) makeStarterGenome() else makeRandomGenome()
-            val hue = (idx * 65f + Random.nextFloat() * 30f) % 360f
-            spawnTree(x, height - 1, genome, hue)
-        }
-    }
-
-    private fun spawnTree(x: Int, y: Int, genome: IntArray, hue: Float) {
-        val idx = y * width + x
-        if (grid[idx] != null) return
-        val tree = DigitalTree(id = nextId++, genome = genome, hue = hue)
-        trees.add(tree)
-        grid[idx] = TreeCell(tree = tree, isShoot = true, activeGene = 0)
-    }
-
-    fun step() {
-        // 1. Солнце сверху вниз: пробивает максимум 3 слоя древесины
-        for (x in 0 until width) {
-            var shade = 0
-            for (y in 0 until height) {
-                val cell = grid[y * width + x] ?: continue
-                if (shade < 3) {
-                    val level = (height - y) / 3 + 4
-                    val sun = level * (3 - shade)
-                    if (cell.isShoot) {
-                        cell.shootEnergy += sun
-                    } else {
-                        cell.tree.energy += sun
-                    }
-                }
-                shade++
-            }
-        }
-
-        // 2. Расход энергии и старение деревьев
-        val deadTrees = HashSet<Int>()
-        val oldTrees = HashSet<Int>()
-        for (tree in trees) {
-            tree.energy -= tree.cellCount * 10
-            tree.age++
-            if (tree.age >= tree.maxAge) {
-                oldTrees.add(tree.id)
-            } else if (tree.energy < 0) {
-                deadTrees.add(tree.id)
-            }
-        }
-
-        // Убираем погибшие и состарившиеся (состарившиеся сбрасывают белые отростки как семена)
-        if (deadTrees.isNotEmpty() || oldTrees.isNotEmpty()) {
-            for (y in 0 until height) {
-                for (x in 0 until width) {
-                    val cell = grid[y * width + x] ?: continue
-                    val tid = cell.tree.id
-                    if (tid in oldTrees) {
-                        if (cell.isShoot) {
-                            val (mutGenome, mutHue) = mutateGenome(cell.tree.genome, cell.tree.hue)
-                            seeds.add(FallingSeed(x, y, mutGenome, mutHue))
-                        }
-                        grid[y * width + x] = null
-                    } else if (tid in deadTrees) {
-                        grid[y * width + x] = null
-                    }
-                }
-            }
-            trees.removeAll { it.id in deadTrees || it.id in oldTrees }
-        }
-
-        // 3. Рост активных отростков
-        val toGrow = mutableListOf<Pair<Int, Int>>()
-        for (y in 0 until height) {
-            for (x in 0 until width) {
-                val cell = grid[y * width + x] ?: continue
-                if (cell.isShoot && cell.shootEnergy >= 18) {
-                    toGrow.add(x to y)
-                }
-            }
-        }
-
-        for ((x, y) in toGrow) {
-            val cell = grid[y * width + x] ?: continue
-            val tree = cell.tree
-            val base = (cell.activeGene and 15) * 4
-            for (dir in 0 until 4) {
-                val nextGene = tree.genome[base + dir]
-                if (nextGene in 0..15) {
-                    val nx = (x + dx[dir] + width) % width // Мир замкнут по горизонтали
-                    val ny = y + dy[dir]
-                    if (ny in 0 until height && grid[ny * width + nx] == null) {
-                        grid[ny * width + nx] = TreeCell(tree = tree, isShoot = true, activeGene = nextGene)
-                        tree.cellCount++
-                    }
-                }
-            }
-            cell.isShoot = false
-        }
-
-        // 4. Падение семян
-        val seedIter = seeds.iterator()
-        while (seedIter.hasNext()) {
-            val s = seedIter.next()
-            val ny = s.y + 1
-            if (ny >= height) {
-                if (grid[s.y * width + s.x] == null) {
-                    spawnTree(s.x, s.y, s.genome, s.hue)
-                }
-                seedIter.remove()
-            } else if (grid[ny * width + s.x] != null) {
-                // Врезалось в чужую крону — погибло
-                seedIter.remove()
-            } else {
-                s.y = ny
-            }
-        }
-
-        // Если мир опустел — засеваем заново
-        if (trees.isEmpty() && seeds.isEmpty()) {
-            seedInitialPopulation()
-        }
-    }
-}
-
 @Composable
-private fun DigitalTreesEvolutionCanvas(baseBg: Brush, modifier: Modifier = Modifier) {
-    val world = remember { TreeWorld() }
-    var tick by remember { mutableIntStateOf(0) }
-
+private fun DigitalTreesEvolutionCanvas(baseBg: Brush, modifier: Modifier = Modifier, controller: TreeSimulationController) {
     val isResumed = rememberIsLifecycleResumed()
-    LaunchedEffect(isResumed) {
+    val owner = LocalLifecycleOwner.current
+    DisposableEffect(controller, owner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_PAUSE || event == Lifecycle.Event.ON_STOP) controller.saveNow()
+        }
+        owner.lifecycle.addObserver(observer)
+        onDispose {
+            owner.lifecycle.removeObserver(observer)
+            controller.saveNow()
+        }
+    }
+    LaunchedEffect(isResumed, controller) {
         if (!isResumed) return@LaunchedEffect
+        controller.ensureLoaded()
         while (true) {
-            world.step()
-            tick++
-            delay(110L) // ~9 шагов в секунду — плавно, залипательно и почти 0% нагрузки на CPU
+            controller.step()?.let { write -> launch(Dispatchers.IO) { controller.writeCheckpoint(write) } }
+            delay(110L) // unchanged simulation speed; no ticks while inactive
         }
     }
 
@@ -529,7 +303,8 @@ private fun DigitalTreesEvolutionCanvas(baseBg: Brush, modifier: Modifier = Modi
         Canvas(modifier = Modifier.fillMaxSize()) {
             // Привязываем перерисовку к tick
             @Suppress("UNUSED_VARIABLE")
-            val frame = tick
+            val frame = controller.tick
+            val world = controller.world ?: return@Canvas
 
             val cellW = size.width / world.width
             val cellH = size.height / world.height

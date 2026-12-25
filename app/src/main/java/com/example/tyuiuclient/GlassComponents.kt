@@ -20,6 +20,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -41,13 +42,16 @@ fun GlassCard(
     content: @Composable BoxScope.() -> Unit
 ) {
     val palette = LocalAppPalette.current
-    val baseSurface = if (solidFallback) TechColors.SurfaceSolid else Color(0xFF101622).copy(alpha = tintAlpha)
+    val light = MaterialTheme.colorScheme.surface.luminance() > 0.45f
+    val baseSurface = if (light) {
+        if (solidFallback) Color(0xFFE5EDF2) else Color(0xFFF0F5F8).copy(alpha = tintAlpha.coerceAtLeast(0.86f))
+    } else if (solidFallback) TechColors.SurfaceSolid else Color(0xFF101622).copy(alpha = tintAlpha)
 
     val glassGradient = Brush.linearGradient(
         colors = listOf(
             Color.White.copy(alpha = if (solidFallback) 0.06f else 0.14f),
             palette.primary.copy(alpha = if (solidFallback) 0.04f else 0.08f),
-            Color(0xFF0A0F17).copy(alpha = if (solidFallback) 0.10f else 0.28f)
+            (if (light) Color(0xFF8398A7) else Color(0xFF0A0F17)).copy(alpha = if (light) 0.06f else if (solidFallback) 0.10f else 0.28f)
         ),
         start = Offset(0f, 0f),
         end = Offset(600f, 600f)
@@ -89,7 +93,7 @@ fun GlassCard(
                     Brush.verticalGradient(
                         0f to Color.White.copy(alpha = if (solidFallback) 0.04f else 0.10f),
                         0.16f to Color.Transparent,
-                        1f to Color.Black.copy(alpha = 0.16f)
+                        1f to Color.Black.copy(alpha = if (light) 0.035f else 0.16f)
                     )
                 )
         )
@@ -116,13 +120,14 @@ fun EngravedText(
     overflow: TextOverflow = TextOverflow.Clip
 ) {
     val resolvedStyle = if (fontWeight != null) style.copy(fontWeight = fontWeight) else style
+    val light = MaterialTheme.colorScheme.surface.luminance() > 0.45f
 
     Box(modifier = modifier) {
         // 1. Lower-right specular bevel highlight
         Text(
             text = text,
             style = resolvedStyle,
-            color = Color.White.copy(alpha = 0.18f),
+            color = Color.White.copy(alpha = if (light) 0.48f else 0.18f),
             textAlign = textAlign,
             maxLines = maxLines,
             overflow = overflow,
@@ -132,7 +137,7 @@ fun EngravedText(
         Text(
             text = text,
             style = resolvedStyle,
-            color = Color.Black.copy(alpha = 0.72f),
+            color = Color.Black.copy(alpha = if (light) 0.19f else 0.72f),
             textAlign = textAlign,
             maxLines = maxLines,
             overflow = overflow,

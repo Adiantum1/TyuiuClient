@@ -11,6 +11,10 @@ enum class TileType(val title: String, val subtitle: String) {
     GRADES("Оценки и БРС", "Итоги и баллы по курсам"),
     DEADLINES("События", "Ближайшие задания и тесты"),
     ATTESTATION("Аттестация", "Баллы и рейтинг"),
+    SESSIONS("Сессии", "Экзамены и зачёты"),
+    TEACHERS("Поиск преподавателя", "Пары по аудиториям"),
+    PRIVATE_FILES("Личные файлы", "Файлы Educon"),
+    DOCUMENTS("Сохранённые документы", "Файлы без интернета"),
 }
 
 enum class CustomBgType {
@@ -86,17 +90,21 @@ class AppPrefs(context: Context) {
     /**
      * Background modes:
      * 0 = Сплошной (без анимации)
-     * 1 = Плавающие точки (частицы 60+ fps)
+     * 1 = Интерактивная волновая сетка точек
      * 2 = Фракталы (лёгкий)
      * 3 = Цифровые деревья
      * 4 = Свой фон (фото / GIF / видео)
      */
     /**
-     * 0=Сплошной, 1=Точки, 2=Фракталы, 3=Деревья, 4=Свой фон, 5=Аврора, 6=Созвездия, 7=Матрица
+     * 0=Сплошной, 1=Точки, 2=Фракталы, 3=Деревья, 4=Свой фон, 5=Аврора, 6=Созвездия, 7=Матрица, 8=Лавалампа
      */
     var bgMode: Int
         get() = prefs.getInt("bg_mode", 1)
-        set(value) = prefs.edit().putInt("bg_mode", value.coerceIn(0, 7)).apply()
+        set(value) = prefs.edit().putInt("bg_mode", value.coerceIn(0, LAVA_LAMP_BG_MODE)).apply()
+
+    var themeMode: AppThemeMode
+        get() = AppThemeMode.fromStored(prefs.getString("theme_mode", null))
+        set(value) = prefs.edit().putString("theme_mode", value.id).apply()
 
     var appIconVariant: AppIconVariant
         get() = AppIconVariant.fromName(prefs.getString("app_icon_variant", null))
@@ -152,16 +160,24 @@ class AppPrefs(context: Context) {
         set(value) = prefs.edit().putInt("extracted_secondary_color", value).apply()
 
     fun getTiles(): List<TileType> {
-        val saved = prefs.getString("tiles", null) ?: return TileType.entries
-        if (saved.isBlank()) return emptyList()
-        return saved.split(",").mapNotNull { name ->
-            TileType.entries.firstOrNull { it.name == name }
+        val saved = prefs.getString("tiles_json_v2", null)
+        if (saved != null) {
+            return runCatching { readStrings(JSONArray(saved)).mapNotNull { name -> TileType.entries.firstOrNull { it.name == name } }.distinct() }
+                .getOrElse { TileType.entries }
         }
+        val legacy = prefs.getString("tiles", null) ?: return TileType.entries
+        val old = legacy.split(",").mapNotNull { name -> TileType.entries.firstOrNull { it.name == name } }
+        val migrated = (old + listOf(TileType.SESSIONS, TileType.TEACHERS, TileType.PRIVATE_FILES, TileType.DOCUMENTS)).distinct()
+        saveTiles(migrated)
+        return migrated
     }
 
     fun saveTiles(tiles: List<TileType>) {
-        prefs.edit().putString("tiles", tiles.joinToString(",") { it.name }).apply()
+        prefs.edit().putString("tiles_json_v2", JSONArray(tiles.map { it.name }).toString()).apply()
     }
+
+    private fun readStrings(arr: JSONArray): List<String> =
+        (0 until arr.length()).mapNotNull { arr.optString(it).takeIf(String::isNotBlank) }
 
     // ==================== MULTI-ACCOUNT PERSISTENCE ====================
 
@@ -281,53 +297,88 @@ class AppPrefs(context: Context) {
             .apply()
     }
 
-    fun exportLayoutJson(): String {
-        val tilesJson = getTiles().joinToString(",") { "\"${it.name}\"" }
-        fun setToJson(s: Set<String>) = s.joinToString(",") {
-            "\"${it.replace("\\", "\\\\").replace("\"", "\\\"")}\""
+    internal fun captureSettingsBackup(accountId: String, store: EduconLocalStore): SettingsBackup =
+        SettingsBackup(
+            tiles = getTiles(),
+            appearance = BackupAppearance(
+                bgMode = bgMode.takeUnless { it == 4 },
+                particlesOverlay = particlesOverlayOnCustomBg, parallax = parallaxEnabled,
+                splashes = splashesEnabled, autoPalette = useAutoPalette,
+                manualPrimary = manualPrimaryColor, manualSecondary = manualSecondaryColor, themeMode = themeMode
+            ),
+            account = accountId.takeIf(String::isNotBlank)?.let { id ->
+                BackupAccountSettings(
+                    settingsAccountFingerprint(id), hiddenFor("hidden_courses", id),
+                    hiddenFor("hidden_grades", id), hiddenFor("hidden_events", id),
+                    getSubgroupFilter(id).takeIf { it in setOf("all", "1", "2") },
+                    store.tags(), store.allSorts()
+                )
+            }
+        )
+
+    /** Only receives fully validated backups. Account-local preferences remain isolated. */
+    internal fun applySettingsBackup(backup: SettingsBackup, accountId: String) {
+        val edit = prefs.edit().putString("tiles_json_v2", JSONArray(backup.tiles.map { it.name }).toString())
+        backup.appearance?.let { a ->
+            a.bgMode?.let { edit.putInt("bg_mode", it) }
+            a.themeMode?.let { edit.putString("theme_mode", it.id) }
+            edit.putBoolean("particles_overlay_custom_bg", a.particlesOverlay)
+                .putBoolean("parallax_enabled", a.parallax)
+                .putBoolean("splashes_enabled", a.splashes)
+                .putBoolean("use_auto_palette", a.autoPalette)
+                .putInt("manual_primary_color", a.manualPrimary)
+                .putInt("manual_secondary_color", a.manualSecondary)
         }
-        return """{"tiles":[$tilesJson],"hiddenCourses":[${setToJson(hiddenCourses)}],"hiddenGrades":[${setToJson(hiddenGrades)}],"hiddenEvents":[${setToJson(hiddenEvents)}]}"""
+        backup.account?.takeIf { it.matches(accountId) }?.let { a ->
+            edit.putStringSet(hiddenKey("hidden_courses", accountId), HashSet(a.hiddenCourses))
+                .putStringSet(hiddenKey("hidden_grades", accountId), HashSet(a.hiddenGrades))
+                .putStringSet(hiddenKey("hidden_events", accountId), HashSet(a.hiddenEvents))
+                .remove("hidden_courses").remove("hidden_grades").remove("hidden_events")
+            a.subgroup?.let { edit.putString("subgroup_filter_$accountId", it) }
+        }
+        check(edit.commit()) { "Не удалось записать настройки" }
     }
 
-    fun importLayoutJson(raw: String): Boolean {
-        val tilesMatch = Regex(""""tiles"\s*:\s*\[(.*?)]""").find(raw) ?: return false
-        val parsedTiles = Regex(""""([^"]+)"""").findAll(tilesMatch.groupValues[1])
-            .mapNotNull { m -> runCatching { TileType.valueOf(m.groupValues[1]) }.getOrNull() }
-            .toList()
-        if (parsedTiles.isNotEmpty()) saveTiles(parsedTiles)
+    private fun hiddenKey(base: String, accountId: String) = "${base}_${settingsAccountFingerprint(accountId)}"
 
-        fun extractSet(key: String): Set<String> {
-            val m = Regex(""""$key"\s*:\s*\[(.*?)]""").find(raw) ?: return emptySet()
-            return Regex(""""((?:\\.|[^"\\])*)"""").findAll(m.groupValues[1]).map { item ->
-                item.groupValues[1].replace("\\\"", "\"").replace("\\\\", "\\")
-            }.toSet()
-        }
+    private fun hiddenFor(base: String, accountId: String): Set<String> {
+        if (accountId.isBlank()) return emptySet()
+        val key = hiddenKey(base, accountId)
+        if (prefs.contains(key)) return prefs.getStringSet(key, emptySet())?.toSet().orEmpty()
+        // The previous app stored hidden items globally. Move them to the first active account.
+        val migrated = prefs.getStringSet(base, emptySet())?.toSet().orEmpty()
+        prefs.edit().putStringSet(key, HashSet(migrated)).remove(base).apply()
+        return migrated
+    }
 
-        hiddenCourses = extractSet("hiddenCourses")
-        hiddenGrades = extractSet("hiddenGrades")
-        hiddenEvents = extractSet("hiddenEvents")
-        return true
+    private fun setHidden(base: String, value: Set<String>) {
+        val id = activeAccountId
+        if (id.isNotBlank()) prefs.edit().putStringSet(hiddenKey(base, id), HashSet(value)).remove(base).apply()
     }
 
     var hiddenCourses: Set<String>
-        get() = prefs.getStringSet("hidden_courses", emptySet())?.toSet() ?: emptySet()
-        set(value) = prefs.edit().putStringSet("hidden_courses", HashSet(value)).apply()
+        get() = hiddenFor("hidden_courses", activeAccountId)
+        set(value) = setHidden("hidden_courses", value)
 
     var hiddenGrades: Set<String>
-        get() = prefs.getStringSet("hidden_grades", emptySet())?.toSet() ?: emptySet()
-        set(value) = prefs.edit().putStringSet("hidden_grades", HashSet(value)).apply()
+        get() = hiddenFor("hidden_grades", activeAccountId)
+        set(value) = setHidden("hidden_grades", value)
 
     var hiddenEvents: Set<String>
-        get() = prefs.getStringSet("hidden_events", emptySet())?.toSet() ?: emptySet()
-        set(value) = prefs.edit().putStringSet("hidden_events", HashSet(value)).apply()
+        get() = hiddenFor("hidden_events", activeAccountId)
+        set(value) = setHidden("hidden_events", value)
 
     companion object {
         fun normalizeAccountId(login: String): String = login.trim().lowercase()
     }
     fun getRecentCourseIds(): List<String> {
-        val saved = prefs.getString("recent_course_ids", "").orEmpty()
-        if (saved.isBlank()) return emptyList()
-        return saved.split(",").filter { it.isNotBlank() }
+        val key = "recent_course_ids_json_${activeAccountId.ifBlank { "default" }}"
+        val raw = prefs.getString(key, null)
+        if (raw != null) return runCatching { readStrings(JSONArray(raw)) }.getOrDefault(emptyList())
+        val old = prefs.getString("recent_course_ids", "").orEmpty().split(",").filter(String::isNotBlank)
+        // The legacy list was global. Migrate once so it does not leak into other accounts.
+        prefs.edit().putString(key, JSONArray(old).toString()).remove("recent_course_ids").apply()
+        return old
     }
 
     fun recordRecentCourse(courseId: String, maxCount: Int = 3) {
@@ -336,7 +387,8 @@ class AppPrefs(context: Context) {
             add(courseId)
             addAll(getRecentCourseIds().filter { it != courseId })
         }.take(maxCount)
-        prefs.edit().putString("recent_course_ids", updated.joinToString(",")).apply()
+        val key = "recent_course_ids_json_${activeAccountId.ifBlank { "default" }}"
+        prefs.edit().putString(key, JSONArray(updated).toString()).apply()
     }
 
     fun getSubgroupFilter(accountId: String): String {

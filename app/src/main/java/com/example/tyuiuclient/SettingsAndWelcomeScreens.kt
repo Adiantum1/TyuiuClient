@@ -9,6 +9,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -35,10 +36,17 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.SwapHoriz
+import androidx.compose.material.icons.filled.KeyboardArrowRight
+import androidx.compose.material.icons.outlined.School
+import androidx.compose.material.icons.outlined.Save
+import androidx.compose.material.icons.outlined.ExitToApp
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -48,13 +56,13 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -63,7 +71,14 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -73,6 +88,8 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
@@ -301,7 +318,7 @@ fun WelcomeScreen(
             Text(
                 text = "Нажмите, чтобы продолжить",
                 style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                color = TechColors.TextSecondary,
                 modifier = Modifier.alpha(groupAlpha.value * 0.85f)
             )
         }
@@ -334,6 +351,10 @@ fun SettingsScreen(
     onCustomAppIconUpdated: () -> Unit,
     onEditGroup: () -> Unit,
     onSelectBgMode: (Int) -> Unit,
+    themeMode: AppThemeMode,
+    onThemeModeChange: (AppThemeMode) -> Unit,
+    onExportTreeGenome: () -> ByteArray,
+    onResetTreeSimulation: () -> Boolean,
     onPickCustomBgUri: (Uri) -> Unit,
     onClearCustomBg: () -> Unit,
     onToggleParticlesOverlay: (Boolean) -> Unit,
@@ -348,7 +369,6 @@ fun SettingsScreen(
 ) {
     var draftName by remember(customName) { mutableStateOf(customName) }
     val defaultFirstName = remember(fullName) { resolveGreetingName("", fullName) }
-    val solidCards = bgMode == 0
 
     val mediaPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
@@ -435,16 +455,19 @@ fun SettingsScreen(
         5 to "Аврора",
         6 to "Созвездия",
         7 to "Матрица",
+        LAVA_LAMP_BG_MODE to "Лавалампа",
         4 to "Свой фон"
     )
+    val activeBackgroundLabel = bgOptions.firstOrNull { it.first == bgMode }?.second ?: "Фон"
+    val lightSettings = MaterialTheme.colorScheme.surface.luminance() > 0.45f
 
     Scaffold(
         containerColor = Color.Transparent,
         topBar = {
-            TopAppBar(
-                title = { Text("Настройки") },
-                navigationIcon = { TextButton(onClick = onBack) { Text("Назад") } },
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent)
+            SecondaryFloatingTopBar(
+                title = "Настройки",
+                contentInset = SecondaryWideInset,
+                onBack = onBack,
             )
         }
     ) { innerPadding ->
@@ -453,45 +476,48 @@ fun SettingsScreen(
                 .fillMaxSize()
                 .padding(innerPadding)
                 .verticalScroll(rememberScrollState())
-                .padding(16.dp),
+                .padding(start = SecondaryWideInset, end = SecondaryWideInset, bottom = 12.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            // 0. Аватарка профиля (круглая обрезка 512x512)
-            GlassCard(
-                shape = RoundedCornerShape(18.dp),
-                solidFallback = solidCards,
-                modifier = Modifier.fillMaxWidth()
-            ) {
+            SecondarySectionHeading("Профиль", subtitle = "Личные данные и аккаунты")
+
+            // Profile hero: one wide frosted surface, no nested blur for controls.
+            SecondaryGlassCard(modifier = Modifier.fillMaxWidth()) {
                 Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(14.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(14.dp)
+                    modifier = Modifier.fillMaxWidth().padding(16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
                     AccountAvatar(
                         accountId = activeAccountId,
                         initials = profileInitials,
                         avatarVersion = avatarVersion,
-                        size = 56.dp,
+                        size = 58.dp,
                         isActive = true
                     )
                     Column(
                         modifier = Modifier.weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
-                        EngravedText(
-                            text = "Аватарка профиля",
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.Bold
+                        Text(
+                            text = fullName.ifBlank { customName.ifBlank { "Студент" } },
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface
                         )
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(
+                            text = "Аватарка профиля",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             OutlinedButton(
                                 onClick = {
                                     avatarPickerLauncher.launch(
                                         PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
                                     )
-                                }
+                                },
+                                shape = RoundedCornerShape(12.dp)
                             ) {
                                 Text(if (hasAvatar) "Заменить" else "Загрузить")
                             }
@@ -502,7 +528,7 @@ fun SettingsScreen(
                                         onAvatarUpdated()
                                     }
                                 ) {
-                                    Text("Удалить")
+                                    Text("Удалить", color = MaterialTheme.colorScheme.error)
                                 }
                             }
                         }
@@ -510,25 +536,10 @@ fun SettingsScreen(
                 }
             }
 
-            // 1. Имя для приветствия + пасхалка «Мой господин / Моя госпожа»
-            GlassCard(
-                shape = RoundedCornerShape(18.dp),
-                solidFallback = solidCards,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    EngravedText(
-                        text = "Имя для приветствия",
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.Bold
-                    )
-                    OutlinedTextField(
-                        value = draftName,
-                        onValueChange = { draftName = it },
-                        singleLine = true,
-                        label = { Text("По умолчанию: $defaultFirstName") },
-                        modifier = Modifier.fillMaxWidth()
-                    )
+            SecondaryGlassCard(modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    SettingsCardTitle("Имя для приветствия")
+                    SettingsGreetingField(draftName, { draftName = it }, defaultFirstName)
                     HonorificQuipBanner(input = draftName)
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -536,7 +547,10 @@ fun SettingsScreen(
                     ) {
                         Button(
                             onClick = { onSaveCustomName(draftName) },
-                            modifier = Modifier.weight(1f)
+                            colors = if (lightSettings) ButtonDefaults.buttonColors(containerColor = lightControlAccent(LocalAppPalette.current.primary), contentColor = Color.White)
+                                else ButtonDefaults.buttonColors(),
+                            modifier = Modifier.weight(1f),
+                            shape = RoundedCornerShape(12.dp)
                         ) {
                             Text("Сохранить")
                         }
@@ -545,7 +559,8 @@ fun SettingsScreen(
                                 onClick = {
                                     draftName = ""
                                     onSaveCustomName("")
-                                }
+                                },
+                                shape = RoundedCornerShape(12.dp)
                             ) {
                                 Text("Сбросить")
                             }
@@ -554,92 +569,60 @@ fun SettingsScreen(
                 }
             }
 
-            // 2. Быстрая смена аккаунтов
-            GlassCard(
-                shape = RoundedCornerShape(18.dp),
-                solidFallback = solidCards,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable { onOpenAccounts() }
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(14.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        EngravedText(
-                            text = "Аккаунты",
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Text(
-                            text = "Сохранено профилей: $savedAccountsCount • мгновенное переключение",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                    Icon(
-                        imageVector = Icons.Default.SwapHoriz,
-                        contentDescription = "Сменить аккаунт",
-                        tint = MaterialTheme.colorScheme.primary
-                    )
-                }
+            // Compact rows share a single matte panel instead of floating as identical tiles.
+            SecondaryGlassCard(modifier = Modifier.fillMaxWidth()) {
+                SettingsActionRow(
+                    title = "Аккаунты",
+                    description = "Сохранено профилей: $savedAccountsCount",
+                    icon = Icons.Default.SwapHoriz,
+                    onClick = onOpenAccounts
+                )
+                SettingsDivider()
+                SettingsActionRow(
+                    title = "Учебная группа",
+                    description = group.ifBlank { "Не указана" },
+                    icon = Icons.Outlined.School,
+                    onClick = onEditGroup
+                )
             }
 
-            // 3. Учебная группа
-            GlassCard(
-                shape = RoundedCornerShape(18.dp),
-                solidFallback = solidCards,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable { onEditGroup() }
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(14.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column {
-                        EngravedText(
-                            text = "Учебная группа",
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Text(
-                            text = group.ifBlank { "Не указана" },
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                    Text("Изменить", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelLarge)
+            Spacer(Modifier.height(2.dp))
+            SecondarySectionHeading("Внешний вид", subtitle = "Фон, цвета и оформление")
+
+            SecondaryGlassCard(modifier = Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    SettingsCardTitle("Тема")
+                    Text("Оформление приложения", style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    ThemeModeSelector(themeMode, onThemeModeChange)
                 }
             }
-
-            // 4. Фон и визуальные эффекты (частицы, параллакс, фото/GIF/видео)
-            GlassCard(
-                shape = RoundedCornerShape(18.dp),
-                solidFallback = solidCards,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    EngravedText(
-                        text = "Фон и эффекты",
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.Bold
-                    )
+            SecondaryGlassCard(modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            SettingsCardTitle("Фон и эффекты")
+                            Text(
+                                "Встроенные и свои фоны",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        SecondaryStatusChip(text = activeBackgroundLabel)
+                    }
 
                     FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
                     ) {
                         bgOptions.forEach { (mode, label) ->
+                            val isSelected = bgMode == mode
                             FilterChip(
-                                selected = bgMode == mode,
+                                selected = isSelected,
                                 onClick = {
                                     if (mode == 4 && !hasCustomBg) {
                                         mediaPickerLauncher.launch(arrayOf("image/*", "video/*"))
@@ -647,18 +630,40 @@ fun SettingsScreen(
                                         onSelectBgMode(mode)
                                     }
                                 },
-                                label = { Text(label) }
+                                label = { Text(label) },
+                                leadingIcon = if (isSelected) {
+                                    {
+                                        Icon(
+                                            Icons.Default.Check,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    }
+                                } else null,
+                                shape = RoundedCornerShape(10.dp),
+                                colors = FilterChipDefaults.filterChipColors(
+                                    containerColor = Color.Transparent,
+                                    labelColor = MaterialTheme.colorScheme.onSurface,
+                                    selectedContainerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.18f),
+                                    selectedLabelColor = MaterialTheme.colorScheme.onSurface,
+                                    selectedLeadingIconColor = MaterialTheme.colorScheme.onSurface
+                                )
                             )
                         }
                     }
 
+                    if (bgMode == 3) {
+                        TreeGenomeControls(onExportTreeGenome, onResetTreeSimulation)
+                        HorizontalDivider(color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.10f))
+                    }
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         OutlinedButton(
                             onClick = { mediaPickerLauncher.launch(arrayOf("image/*", "video/*")) },
-                            modifier = Modifier.weight(1f)
+                            modifier = Modifier.weight(1f),
+                            shape = RoundedCornerShape(12.dp)
                         ) {
                             Icon(Icons.Default.Image, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(6.dp))
@@ -673,118 +678,68 @@ fun SettingsScreen(
                         }
                     }
 
+                    HorizontalDivider(color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.10f))
+
                     if (bgMode == 4 && hasCustomBg) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text("Плавающие точки поверх фона", style = MaterialTheme.typography.bodyMedium)
-                            Switch(
-                                checked = particlesOverlayOnCustomBg,
-                                onCheckedChange = onToggleParticlesOverlay
-                            )
-                        }
+                        SettingsToggleRow(
+                            title = "Плавающие точки поверх фона",
+                            checked = particlesOverlayOnCustomBg,
+                            onCheckedChange = onToggleParticlesOverlay
+                        )
+                        HorizontalDivider(color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.10f))
                     }
 
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text("Параллакс (гироскоп)", style = MaterialTheme.typography.bodyMedium)
-                            Text(
-                                "Лёгкий сдвиг фона и плиток при наклоне телефона",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                        Switch(
-                            checked = parallaxEnabled,
-                            onCheckedChange = onToggleParallax
-                        )
-                    }
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text("Сплеши на главном экране", style = MaterialTheme.typography.bodyMedium)
-                            Text(
-                                "Жёлтые фразы под часами",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                        Switch(
-                            checked = splashesEnabled,
-                            onCheckedChange = onToggleSplashes
-                        )
-                    }
+                    SettingsToggleRow(
+                        title = "Параллакс (гироскоп)",
+                        description = "Лёгкий сдвиг фона и плиток при наклоне телефона",
+                        checked = parallaxEnabled,
+                        onCheckedChange = onToggleParallax
+                    )
+                    HorizontalDivider(color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.10f))
+                    SettingsToggleRow(
+                        title = "Сплеши на главном экране",
+                        description = "Жёлтые фразы под часами",
+                        checked = splashesEnabled,
+                        onCheckedChange = onToggleSplashes
+                    )
                 }
             }
 
-            // 5. Динамическая палитра (Palette API + ручная настройка)
-            GlassCard(
-                shape = RoundedCornerShape(18.dp),
-                solidFallback = solidCards,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            SecondaryGlassCard(modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        EngravedText(
-                            text = "Динамическая палитра",
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Box(
-                                modifier = Modifier
-                                    .size(20.dp)
-                                    .clip(CircleShape)
-                                    .background(activePalette.primary)
-                                    .border(1.dp, Color.White.copy(alpha = 0.5f), CircleShape)
-                            )
-                            Box(
-                                modifier = Modifier
-                                    .size(20.dp)
-                                    .clip(CircleShape)
-                                    .background(activePalette.secondary)
-                                    .border(1.dp, Color.White.copy(alpha = 0.5f), CircleShape)
-                            )
-                        }
-                    }
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text("Авто из фона", style = MaterialTheme.typography.bodyMedium)
+                        Column(Modifier.weight(1f)) {
+                            SettingsCardTitle("Динамическая палитра")
                             Text(
-                                "Извлекать пару акцентов через Palette API",
-                                style = MaterialTheme.typography.labelSmall,
+                                "Акцентные цвета интерфейса",
+                                style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
-                        Switch(
-                            checked = useAutoPalette,
-                            onCheckedChange = onToggleAutoPalette
-                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            PaletteSample(activePalette.primary)
+                            PaletteSample(activePalette.secondary)
+                        }
                     }
 
+                    SettingsToggleRow(
+                        title = "Авто из фона",
+                        description = "Извлекать пару акцентов через Palette API",
+                        checked = useAutoPalette,
+                        onCheckedChange = onToggleAutoPalette
+                    )
+
                     if (!useAutoPalette) {
+                        HorizontalDivider(color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.10f))
                         Text(
                             text = "Основной акцент",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Medium,
+                            color = MaterialTheme.colorScheme.onSurface
                         )
                         ColorSwatchRow(
                             selectedColor = activePalette.primary,
@@ -793,8 +748,9 @@ fun SettingsScreen(
 
                         Text(
                             text = "Дополнительный акцент",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Medium,
+                            color = MaterialTheme.colorScheme.onSurface
                         )
                         ColorSwatchRow(
                             selectedColor = activePalette.secondary,
@@ -804,18 +760,9 @@ fun SettingsScreen(
                 }
             }
 
-            // 5.5. Иконка приложения (как в AyuGram)
-            GlassCard(
-                shape = RoundedCornerShape(18.dp),
-                solidFallback = solidCards,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    EngravedText(
-                        text = "Иконка приложения",
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.Bold
-                    )
+            SecondaryGlassCard(modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    SettingsCardTitle("Иконка приложения")
                     AppIconSelectorRow(
                         selectedVariant = appIconVariant,
                         customIconVersion = customAppIconVersion,
@@ -827,7 +774,7 @@ fun SettingsScreen(
                         }
                     )
                     if (hasCustomAppIcon) {
-                        Row(
+                        FlowRow(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
@@ -841,7 +788,7 @@ fun SettingsScreen(
                                     }
                                     Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
                                 },
-                                modifier = Modifier.weight(1f)
+                                shape = RoundedCornerShape(12.dp)
                             ) {
                                 Text("Ярлык на рабочий стол")
                             }
@@ -851,51 +798,195 @@ fun SettingsScreen(
                                     onCustomAppIconUpdated()
                                 }
                             ) {
-                                Text("Удалить")
+                                Text("Удалить", color = MaterialTheme.colorScheme.error)
                             }
                         }
                     }
                     Text(
-                        text = "5 пресетов меняют системную иконку везде без закрытия приложения. Android не даёт подменить иконку в меню приложений на произвольное фото без пересборки APK — поэтому «Своя» создаёт ярлык с вашим фото на рабочем столе и обновляет эмблему при запуске.",
-                        style = MaterialTheme.typography.labelSmall,
+                        text = "5 пресетов меняют системную иконку без закрытия приложения. Своя иконка создаёт ярлык с вашим фото на рабочем столе и меняет эмблему при запуске. В меню приложений остаётся системный вариант.",
+                        style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
             }
 
-            // 6. Раскладка плиток
-            GlassCard(
-                shape = RoundedCornerShape(18.dp),
-                solidFallback = solidCards,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    EngravedText(
-                        text = "Интерфейс",
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.Bold
-                    )
-                    OutlinedButton(
-                        onClick = onOpenLayout,
-                        modifier = Modifier.fillMaxWidth()
+            Spacer(Modifier.height(2.dp))
+            SecondarySectionHeading("Интерфейс и данные")
+
+            SecondaryGlassCard(modifier = Modifier.fillMaxWidth()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable(onClick = onOpenLayout)
+                        .padding(16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    SettingsRowIcon(Icons.Outlined.Save)
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
-                        Text("Раскладка плиток (импорт / экспорт)")
+                        SettingsCardTitle("Резервная копия интерфейса")
+                        Text(
+                            text = "Сохранить или восстановить настройки",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
                     }
+                    SecondaryStatusChip(text = ".json")
+                    Icon(Icons.Default.KeyboardArrowRight, contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
 
-            Spacer(Modifier.height(6.dp))
+            Spacer(Modifier.height(2.dp))
 
-            // 7. Выход
-            Button(
+            OutlinedButton(
                 onClick = onLogout,
-                colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+                colors = if (lightSettings) ButtonDefaults.outlinedButtonColors(containerColor = LightLogoutFill, contentColor = LightLogoutInk)
+                    else ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
+                border = BorderStroke(1.dp, if (lightSettings) LightLogoutBorder else MaterialTheme.colorScheme.error.copy(alpha = 0.62f)),
+                shape = RoundedCornerShape(14.dp),
                 modifier = Modifier.fillMaxWidth()
             ) {
+                Icon(Icons.Outlined.ExitToApp, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(8.dp))
                 Text("Выйти из аккаунта")
             }
         }
     }
+}
+
+@Composable
+internal fun SettingsGreetingField(value: String, onChange: (String) -> Unit, defaultFirstName: String) {
+    val light = MaterialTheme.colorScheme.surface.luminance() > 0.45f
+    if (light) {
+        // A separate caption avoids the OutlinedTextField floating-label cutout exposing
+        // the gray translucent card behind an almost white input surface.
+        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            Text("По умолчанию: $defaultFirstName", style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(start = 4.dp))
+            OutlinedTextField(value = value, onValueChange = onChange, singleLine = true,
+                placeholder = { Text("Имя для приветствия") }, colors = SecondaryFieldColors(),
+                shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth().semantics {
+                    contentDescription = "Имя для приветствия. По умолчанию: $defaultFirstName"
+                })
+        }
+    } else {
+        OutlinedTextField(value = value, onValueChange = onChange, singleLine = true,
+            label = { Text("По умолчанию: $defaultFirstName") }, colors = SecondaryFieldColors(),
+            shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth())
+    }
+}
+
+@Composable
+private fun SettingsCardTitle(title: String) {
+    Text(
+        text = title,
+        style = MaterialTheme.typography.titleMedium,
+        fontWeight = FontWeight.SemiBold,
+        color = MaterialTheme.colorScheme.onSurface
+    )
+}
+
+@Composable
+private fun SettingsDivider() {
+    HorizontalDivider(
+        modifier = Modifier.padding(horizontal = 16.dp),
+        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.10f)
+    )
+}
+
+@Composable
+private fun SettingsRowIcon(icon: ImageVector) {
+    Box(
+        modifier = Modifier
+            .size(40.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)),
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            modifier = Modifier.size(22.dp),
+            tint = MaterialTheme.colorScheme.onSurface
+        )
+    }
+}
+
+@Composable
+private fun SettingsActionRow(
+    title: String,
+    description: String,
+    icon: ImageVector,
+    onClick: () -> Unit
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth().clickable(onClick = onClick).padding(16.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        SettingsRowIcon(icon)
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            SettingsCardTitle(title)
+            Text(
+                text = description,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+        Icon(
+            Icons.Default.KeyboardArrowRight,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+    }
+}
+
+@Composable
+private fun SettingsToggleRow(
+    title: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+    description: String? = null
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(3.dp)
+        ) {
+            Text(title, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurface)
+            if (description != null) {
+                Text(
+                    text = description,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+        Switch(
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+            modifier = Modifier.semantics { contentDescription = title }
+        )
+    }
+}
+
+@Composable
+private fun PaletteSample(color: Color) {
+    Box(
+        modifier = Modifier
+            .size(24.dp)
+            .clip(CircleShape)
+            .background(color)
+            .border(1.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.36f), CircleShape)
+    )
 }
 
 @Composable
@@ -907,30 +998,44 @@ private fun ColorSwatchRow(
         modifier = Modifier
             .fillMaxWidth()
             .horizontalScroll(rememberScrollState()),
-        horizontalArrangement = Arrangement.spacedBy(10.dp)
+        horizontalArrangement = Arrangement.spacedBy(6.dp)
     ) {
-        DynamicPaletteEngine.PRESET_SWATCHES.forEach { (_, swatch) ->
+        DynamicPaletteEngine.PRESET_SWATCHES.forEach { (name, swatch) ->
             val isSelected = swatch.toArgb() == selectedColor.toArgb()
+            val ink = if (swatch.luminance() > 0.45f) Color(0xFF101820) else Color.White
             Box(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier
-                    .size(34.dp)
+                    .size(48.dp)
                     .clip(CircleShape)
-                    .background(swatch)
-                    .border(
-                        width = if (isSelected) 2.5.dp else 1.dp,
-                        color = if (isSelected) Color.White else Color.White.copy(alpha = 0.25f),
-                        shape = CircleShape
-                    )
-                    .clickable { onSelect(swatch) }
+                    .clickable(onClickLabel = "Выбрать цвет $name") { onSelect(swatch) }
+                    .semantics {
+                        contentDescription = name
+                        selected = isSelected
+                        role = Role.RadioButton
+                    }
             ) {
-                if (isSelected) {
-                    Icon(
-                        imageVector = Icons.Default.Check,
-                        contentDescription = null,
-                        tint = Color(0xFF0A0F18),
-                        modifier = Modifier.size(18.dp)
-                    )
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .size(34.dp)
+                        .clip(CircleShape)
+                        .background(swatch)
+                        .border(
+                            width = if (isSelected) 2.dp else 1.dp,
+                            color = if (isSelected) MaterialTheme.colorScheme.onSurface
+                                else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.24f),
+                            shape = CircleShape
+                        )
+                ) {
+                    if (isSelected) {
+                        Icon(
+                            imageVector = Icons.Default.Check,
+                            contentDescription = null,
+                            tint = ink,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
                 }
             }
         }

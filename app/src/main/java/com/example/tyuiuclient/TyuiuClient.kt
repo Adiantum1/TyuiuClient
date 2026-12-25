@@ -86,6 +86,7 @@ class TyuiuClient {
     }
 
     private val cookieLock = Any()
+    private val authenticatedAccounts = mutableSetOf<String>()
     private val accountCookies = mutableMapOf<String, MutableMap<String, MutableList<Cookie>>>()
 
     @Volatile
@@ -96,18 +97,22 @@ class TyuiuClient {
         return accountCookies.getOrPut(key) { mutableMapOf() }
     }
 
+    @Synchronized
     fun switchAccount(login: String) {
         activeAccountKey = login.trim().lowercase()
     }
 
+    @Synchronized
     fun clearSession(login: String? = null) {
         synchronized(cookieLock) {
             if (login == null) {
                 accountCookies.clear()
+                authenticatedAccounts.clear()
                 activeAccountKey = ""
             } else {
                 val key = login.trim().lowercase()
                 accountCookies.remove(key)
+                authenticatedAccounts.remove(key)
                 if (activeAccountKey == key) activeAccountKey = ""
             }
         }
@@ -157,7 +162,7 @@ class TyuiuClient {
                 val now = System.currentTimeMillis()
                 synchronized(cookieLock) {
                     val store = currentCookieStoreLocked()
-                    return store[url.host]?.filter { it.expiresAt >= now } ?: emptyList()
+                    return store[url.host]?.filter { it.expiresAt >= now && it.matches(url) } ?: emptyList()
                 }
             }
         })
@@ -165,20 +170,35 @@ class TyuiuClient {
         .build()
 
 
+    @Synchronized
     private fun ensureLoggedIn(login: String, password: String, forceRelogin: Boolean = false) {
         val key = login.trim().lowercase()
         val hasValidSession = synchronized(cookieLock) {
             activeAccountKey = key
             val store = currentCookieStoreLocked()
             val now = System.currentTimeMillis()
-            val valid = !forceRelogin && store["educon2.tyuiu.ru"]?.any { it.expiresAt >= now } == true
+            val valid = !forceRelogin && key in authenticatedAccounts && store["educon2.tyuiu.ru"]?.any { it.expiresAt >= now } == true
             if (!valid) {
                 store.clear()
+                authenticatedAccounts.remove(key)
             }
             valid
         }
         if (hasValidSession) return
 
+        try {
+            performSsoLogin(login, password)
+            synchronized(cookieLock) { authenticatedAccounts.add(key) }
+        } catch (e: Exception) {
+            synchronized(cookieLock) {
+                accountCookies.remove(key)
+                authenticatedAccounts.remove(key)
+            }
+            throw e
+        }
+    }
+
+    private fun performSsoLogin(login: String, password: String) {
         val loginPageHtml = getText("https://educon2.tyuiu.ru/login/index.php")
         val oauthHref = Jsoup.parse(loginPageHtml)
             .selectFirst("a[href*=/auth/oauth2/login.php]")
@@ -205,11 +225,21 @@ class TyuiuClient {
             .build()
 
         client.newCall(authReq).execute().use { resp ->
-            if (!resp.isSuccessful) error("Ошибка авторизации: HTTP ${resp.code}")
+            if (!resp.isSuccessful) error(ssoHttpErrorMessage(resp.code))
             if (resp.request.url.host.contains("sso.tyuiu.ru")) {
-                error("Неверный логин или пароль")
+                error("Вход не завершён: проверьте логин и пароль")
             }
         }
+    }
+
+    fun fetchPrivateFiles(login: String, password: String, path: String = "/"): PrivateFilesData {
+        ensureLoggedIn(login, password)
+        var html = getText(PRIVATE_FILES_URL)
+        if (Jsoup.parse(html).selectFirst("input[name=files_filemanager]") == null) {
+            ensureLoggedIn(login, password, forceRelogin = true)
+            html = getText(PRIVATE_FILES_URL)
+        }
+        return PrivateFilesParser.load(html, path) { getText(it) }
     }
 
     fun fetchLatestScheduleXlsx(
@@ -217,10 +247,8 @@ class TyuiuClient {
         password: String,
         groupName: String = ""
     ): FetchResult {
-        ensureLoggedIn(login, password, forceRelogin = true)
-
-        val courseHtml = getText("https://educon2.tyuiu.ru/course/view.php?id=13128")
-        val doc = Jsoup.parse(courseHtml)
+        // Повторный вход нужен только при фактически истёкшей сессии.
+        val doc = fetchTimetableCourse(login, password)
         val fullName = doc.selectFirst("img.userpic")
             ?.attr("alt")
             ?.removePrefix("Изображение пользователя ")
@@ -278,6 +306,107 @@ class TyuiuClient {
         }
 
         error("Файлы расписания не найдены")
+    }
+
+    /** Read actual exam/session files published in the existing timetable course. */
+    fun fetchSessionScheduleResources(login: String, password: String): List<SessionScheduleResource> {
+        val doc = fetchTimetableCourse(login, password)
+        val results = linkedMapOf<String, SessionScheduleResource>()
+        for (section in doc.select("li.section.main")) {
+            val category = section.selectFirst(".sectionname")?.text()?.trim().orEmpty()
+            for (a in section.select("a[href*=mod/resource/view.php], a[href*=pluginfile.php]")) {
+                val nameEl = a.selectFirst(".instancename")?.clone()
+                nameEl?.select(".accesshide")?.remove()
+                val name = nameEl?.text()?.trim() ?: a.text().trim()
+                if (name.isBlank() || !isSessionScheduleTitle(name, category)) continue
+                val href = a.absUrl("href").ifBlank { a.attr("href") }
+                if (!href.startsWith("https://educon2.tyuiu.ru/")) continue
+                results[href] = SessionScheduleResource(name, href, category)
+            }
+        }
+        return results.values.toList()
+    }
+
+    /** Index available weekly workbooks for the timetable course, not a particular account group. */
+    fun fetchGlobalTeacherSchedule(login: String, password: String): TeacherScheduleResult {
+        val doc = fetchTimetableCourse(login, password)
+        val sections = doc.select("li.section.main")
+        val voSection = sections.firstOrNull {
+            it.selectFirst(".sectionname")?.text()?.contains("ОЧНАЯ ФОРМА ОБУЧЕНИЯ ВЫСШЕГО ОБРАЗОВАНИЯ", true) == true
+        } ?: doc.selectFirst("li#section-1")
+        val spoSection = sections.firstOrNull {
+            it.selectFirst(".sectionname")?.text()?.contains("СРЕДНЕГО ПРОФЕССИОНАЛЬНОГО", true) == true
+        } ?: doc.selectFirst("li#section-2")
+        val zfoSection = sections.firstOrNull {
+            it.selectFirst(".sectionname")?.text()?.contains("ЗАОЧНАЯ ФОРМА", true) == true
+        } ?: doc.selectFirst("li#section-3")
+
+        val links = linkedMapOf<String, String>()
+        val warnings = mutableListOf<String>()
+        val coverage = mutableListOf<String>()
+        fun addLink(link: Pair<String, String>?) {
+            if (link != null) {
+                val url = java.net.URI("https://educon2.tyuiu.ru/").resolve(link.second).toString()
+                if (url.startsWith("https://educon2.tyuiu.ru/")) links[url] = link.first
+            }
+        }
+        val vo = voSection?.let { findLatestWeeklyLink(it, "расписание во") }
+        val spo = spoSection?.let { findLatestWeeklyLink(it, "расписание спо") }
+        if (vo == null) warnings.add("Не найден недельный файл ВО") else addLink(vo)
+        if (spo == null) warnings.add("Не найден недельный файл СПО") else addLink(spo)
+
+        // Separate ZFO group sheets are often session-specific. Index only files whose date
+        // range actually includes today, so expired files never look like live whereabouts.
+        val today = LocalDate.now()
+        val zfoLinks = zfoSection?.select("a[href*=mod/resource/view.php]")?.mapNotNull { a ->
+            val el = a.selectFirst(".instancename")?.clone()
+            el?.select(".accesshide")?.remove()
+            val title = el?.text()?.trim() ?: a.text().trim()
+            if (!title.contains("расписание зфо", true) ||
+                !teacherSourceIncludesDate(title, today)) null
+            else title to a.attr("href")
+        }.orEmpty().distinctBy { it.second }
+        zfoLinks.forEach { addLink(it) }
+        if (zfoLinks.isEmpty()) warnings.add("Заочная форма: не найден явно датированный файл на текущую неделю")
+
+        val rows = mutableListOf<TeacherScheduledLesson>()
+        for ((url, title) in links) {
+            val groups = runCatching {
+                val bytes = downloadBytes(url)
+                checkIsXlsx(bytes, title)
+                XlsxScheduleParser.parseAllGroups(bytes)
+            }.getOrNull()
+            if (groups.isNullOrEmpty()) {
+                warnings.add("Не удалось распознать группы в файле «$title»")
+                continue
+            }
+            coverage.add(title)
+            for ((group, days) in groups) {
+                for (day in days) for (slot in day.slots) for (lesson in slot.lessons) {
+                    val parsed = parseLessonText(lesson.raw)
+                    val teacher = parsed.teacher ?: teacherNameFromRaw(lesson.raw) ?: continue
+                    rows.add(TeacherScheduledLesson(
+                        source = title, group = group, dayName = day.dayName,
+                        time = slot.time, week = lesson.week, subgroup = lesson.subgroup,
+                        teacher = teacher, room = parsed.room, subject = parsed.subject, raw = lesson.raw
+                    ))
+                }
+            }
+        }
+        if (coverage.isEmpty()) error("Не удалось загрузить пригодные недельные файлы расписания.")
+        return TeacherScheduleResult(rows.distinct(), coverage, warnings)
+    }
+
+    private fun fetchTimetableCourse(login: String, password: String): org.jsoup.nodes.Document {
+        ensureLoggedIn(login, password)
+        val url = "https://educon2.tyuiu.ru/course/view.php?id=13128"
+        var doc = Jsoup.parse(getText(url), url)
+        if (doc.selectFirst("a[href*=/auth/oauth2/login.php]") != null) {
+            ensureLoggedIn(login, password, forceRelogin = true)
+            doc = Jsoup.parse(getText(url), url)
+        }
+        if (doc.select("li.section.main").isEmpty()) error("Не удалось прочитать курс расписания Educon")
+        return doc
     }
 
     private fun findLatestWeeklyLink(
@@ -398,6 +527,7 @@ class TyuiuClient {
             true
         }.getOrDefault(false)
     }
+    @Synchronized
     fun fetchCourses(login: String, password: String): List<CourseItem> {
         ensureLoggedIn(login, password)
         var html = getText("https://educon2.tyuiu.ru/my/")
@@ -470,6 +600,7 @@ class TyuiuClient {
         return courses
     }
 
+    @Synchronized
     fun fetchCourseContent(login: String, password: String, courseUrl: String): List<CourseSection> {
         ensureLoggedIn(login, password)
         var html = getText(courseUrl)
@@ -525,36 +656,16 @@ class TyuiuClient {
         }
     }
 
+    @Synchronized
     fun fetchAssignmentDetail(login: String, password: String, url: String): AssignmentDetail {
         ensureLoggedIn(login, password)
-        var html = getText(url)
-        var doc = Jsoup.parse(html)
-
-        if (doc.selectFirst("a[href*=/auth/oauth2/login.php]") != null) {
+        var page = getPage(url)
+        if (isEduconLoginPage(page.first, page.second)) {
             ensureLoggedIn(login, password, forceRelogin = true)
-            html = getText(url)
-            doc = Jsoup.parse(html)
+            page = getPage(url)
         }
-
-        val title = doc.selectFirst("#region-main h2")?.text()?.trim() ?: "Задание"
-        val description = doc.selectFirst("#intro")?.text()?.trim().orEmpty()
-
-        val statusRows = mutableListOf<Pair<String, String>>()
-        for (tr in doc.select(".submissionstatustable table tr")) {
-            val cells = tr.select("th, td")
-            if (cells.size >= 2) {
-                val k = cells[0].text().trim()
-                val v = cells[1].text().trim()
-                if (k.isNotEmpty()) statusRows.add(k to v)
-            }
-        }
-
-        return AssignmentDetail(
-            title = title,
-            description = description,
-            statusRows = statusRows,
-            url = url
-        )
+        if (isEduconLoginPage(page.first, page.second)) error("Сессия Educon не восстановилась. Попробуйте ещё раз.")
+        return AssignmentPageParser.parse(page.first, page.second)
     }
     fun downloadResourceFile(login: String, password: String, url: String): Pair<String, ByteArray> {
         ensureLoggedIn(login, password)
@@ -616,6 +727,7 @@ class TyuiuClient {
         return list
     }
 
+    @Synchronized
     fun fetchCourseGrades(login: String, password: String, reportUrl: String): List<GradeItem> {
         ensureLoggedIn(login, password)
         var html = getText(reportUrl)
@@ -650,7 +762,8 @@ class TyuiuClient {
                     grade = grade.ifEmpty { "-" },
                     range = range,
                     percentage = percentage,
-                    isTotal = isTotal
+                    isTotal = isTotal,
+                    activityUrl = nameEl.selectFirst("a[href*=/mod/]")?.attr("href").orEmpty()
                 )
             )
         }
@@ -774,14 +887,16 @@ class TyuiuClient {
             ?.trim()
             .orEmpty()
     }
-    private fun getText(url: String): String {
+    private fun getText(url: String): String = getPage(url).first
+
+    private fun getPage(url: String): Pair<String, String> {
         val req = Request.Builder()
             .url(url)
             .header("User-Agent", "Mozilla/5.0 (Android 14; Mobile) Firefox/133.0")
             .build()
         client.newCall(req).execute().use { resp ->
             if (!resp.isSuccessful) error("HTTP ${resp.code} при запросе $url")
-            return resp.body?.string().orEmpty()
+            return resp.body?.string().orEmpty() to resp.request.url.toString()
         }
 
 
