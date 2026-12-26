@@ -128,7 +128,7 @@ fun PortfolioScreen(
                 }
                 data != null -> {
                     val grouped = remember(data.items) { data.items.groupBy { it.category } }
-                    LazyColumn(
+                    EdgeFadedLazyColumn(
                         modifier = Modifier.fillMaxSize(),
                         contentPadding = secondaryListPadding(),
                         verticalArrangement = Arrangement.spacedBy(10.dp)

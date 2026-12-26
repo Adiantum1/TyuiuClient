@@ -57,14 +57,16 @@ fun TechTheme(
         label = "theme_secondary"
     )
 
-    val dynamicPalette = remember(animatedPrimary, animatedSecondary) {
-        AppAccentPalette(primary = animatedPrimary, secondary = animatedSecondary)
+    val dynamicPalette = remember(animatedPrimary, animatedSecondary, palette.extraColors, palette.manual) {
+        AppAccentPalette(primary = animatedPrimary, secondary = animatedSecondary, extraColors = palette.extraColors, manual = palette.manual)
     }
 
-    val colorScheme = remember(animatedPrimary, animatedSecondary, darkTheme) {
+    val colorScheme = remember(animatedPrimary, animatedSecondary, palette.extraColors, palette.manual, darkTheme) {
+        val primaryDark = if (palette.manual) darkManualPaletteInk(animatedPrimary) else animatedPrimary
+        val secondaryDark = if (palette.manual) darkManualPaletteInk(animatedSecondary) else animatedSecondary
         if (darkTheme) darkColorScheme(
-            primary = animatedPrimary,
-            secondary = animatedSecondary,
+            primary = primaryDark,
+            secondary = secondaryDark,
             tertiary = TechColors.AccentGreen,
             background = TechColors.Bg,
             surface = TechColors.SurfaceSolid,
@@ -72,10 +74,10 @@ fun TechTheme(
             onBackground = TechColors.TextPrimary,
             onSurface = TechColors.TextPrimary,
             onSurfaceVariant = TechColors.TextSecondary,
-            primaryContainer = animatedPrimary.copy(alpha = 0.22f),
-            onPrimaryContainer = animatedPrimary,
-            secondaryContainer = animatedSecondary.copy(alpha = 0.22f),
-            onSecondaryContainer = animatedSecondary,
+            primaryContainer = primaryDark.copy(alpha = 0.22f),
+            onPrimaryContainer = primaryDark,
+            secondaryContainer = secondaryDark.copy(alpha = 0.22f),
+            onSecondaryContainer = secondaryDark,
             outline = TechColors.Border
         ) else {
             val primary = themeAccentForSurface(animatedPrimary, false)
@@ -140,7 +142,7 @@ private data class FractalSeed(
     val spawn: FractalSpawn?
 )
 
-private fun generateFractalSeed(cycle: Int): FractalSeed {
+private fun generateFractalSeed(cycle: Int, extraPalette: List<Color> = emptyList()): FractalSeed {
     val rnd = Random(cycle * 7919 + System.currentTimeMillis().toInt())
     val type = cycle % 3
     val palette = listOf(
@@ -150,7 +152,8 @@ private fun generateFractalSeed(cycle: Int): FractalSeed {
         Color(0xFF60A5FA),
         Color(0xFF34D399)
     )
-    val color = palette[rnd.nextInt(palette.size)]
+    val existingColor = palette[rnd.nextInt(palette.size)]
+    val color = if (extraPalette.size > 2) extraPalette[cycle % extraPalette.size] else existingColor
 
     val fernPoints = if (type == 1) {
         // Папоротник Барнсли со случайным изгибом листа
@@ -232,7 +235,9 @@ private fun RandomFractalsCanvas(baseBg: Brush, modifier: Modifier = Modifier) {
 
     val cycleDuration = 11f
     val cycleIndex by remember { derivedStateOf { (elapsedSec / cycleDuration).toInt() } }
-    val seed = remember(cycleIndex) { generateFractalSeed(cycleIndex) }
+    val activePalette = LocalAppPalette.current
+    val fractalColors = remember(activePalette) { activePalette.colors.takeIf { it.size > 2 }.orEmpty() }
+    val seed = remember(cycleIndex, fractalColors) { generateFractalSeed(cycleIndex, fractalColors) }
     val reusablePath = remember { Path() }
 
     Box(modifier = modifier.fillMaxSize().background(baseBg)) {

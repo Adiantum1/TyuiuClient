@@ -18,8 +18,12 @@ import java.io.File
 @Immutable
 data class AppAccentPalette(
     val primary: Color = TechColors.AccentCyan,
-    val secondary: Color = TechColors.AccentPurple
-)
+    val secondary: Color = TechColors.AccentPurple,
+    val extraColors: List<Color> = emptyList(),
+    val manual: Boolean = false
+) {
+    val colors: List<Color> get() = listOf(primary, secondary) + extraColors
+}
 
 val LocalAppPalette = compositionLocalOf { AppAccentPalette() }
 
@@ -47,6 +51,7 @@ object DynamicPaletteEngine {
         6 -> AppAccentPalette(Color(0xFF60A5FA), Color(0xFFC084FC))
         7 -> AppAccentPalette(Color(0xFF10B981), Color(0xFF38BDF8))
         LAVA_LAMP_BG_MODE -> AppAccentPalette(Color(0xFFFB7185), Color(0xFFF59E0B))
+        MOLTEN_LAVA_BG_MODE -> AppAccentPalette(Color(0xFFFF6519), Color(0xFF376DD0))
         else -> AppAccentPalette(Color(0xFF38BDF8), Color(0xFFA855F7))
     }
 

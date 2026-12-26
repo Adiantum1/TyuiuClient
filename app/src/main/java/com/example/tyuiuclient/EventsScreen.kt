@@ -87,7 +87,7 @@ fun EventsScreen(
                     Text("Ближайших событий нет", modifier = Modifier.align(Alignment.Center).lightForegroundPlate(10.dp))
                 }
                 else -> {
-                    LazyColumn(
+                    EdgeFadedLazyColumn(
                         modifier = Modifier.fillMaxSize(),
                         contentPadding = secondaryListPadding(),
                         verticalArrangement = Arrangement.spacedBy(10.dp)

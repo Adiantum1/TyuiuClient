@@ -96,11 +96,11 @@ class AppPrefs(context: Context) {
      * 4 = Свой фон (фото / GIF / видео)
      */
     /**
-     * 0=Сплошной, 1=Точки, 2=Фракталы, 3=Деревья, 4=Свой фон, 5=Аврора, 6=Созвездия, 7=Матрица, 8=Лавалампа
+     * 0=Сплошной, 1=Точки, 2=Фракталы, 3=Деревья, 4=Свой фон, 5=Аврора, 6=Созвездия, 7=Матрица, 8=Лавалампа, 9=Лава
      */
     var bgMode: Int
         get() = prefs.getInt("bg_mode", 1)
-        set(value) = prefs.edit().putInt("bg_mode", value.coerceIn(0, LAVA_LAMP_BG_MODE)).apply()
+        set(value) = prefs.edit().putInt("bg_mode", value.coerceIn(0, MOLTEN_LAVA_BG_MODE)).apply()
 
     var themeMode: AppThemeMode
         get() = AppThemeMode.fromStored(prefs.getString("theme_mode", null))
@@ -143,13 +143,38 @@ class AppPrefs(context: Context) {
         get() = prefs.getBoolean("use_auto_palette", true)
         set(value) = prefs.edit().putBoolean("use_auto_palette", value).apply()
 
+    private fun legacyAccentPair(): List<Int> = listOf(
+        prefs.getInt("manual_primary_color", 0xFF38BDF8.toInt()) or 0xFF000000.toInt(),
+        prefs.getInt("manual_secondary_color", 0xFFA855F7.toInt()) or 0xFF000000.toInt()
+    )
+
+    private fun android.content.SharedPreferences.Editor.putAccentPalette(config: AccentPaletteConfig): android.content.SharedPreferences.Editor =
+        putString("accent_palette_config", SettingsBackupCodec.encodeAccentPalette(config))
+            .putInt("manual_primary_color", config.colors[0])
+            .putInt("manual_secondary_color", config.colors[1])
+
+    var accentPaletteConfig: AccentPaletteConfig
+        get() {
+            prefs.getString("accent_palette_config", null)?.let { raw ->
+                runCatching { SettingsBackupCodec.decodeAccentPalette(raw) }.getOrNull()?.let { return it }
+            }
+            val migrated = AccentPaletteConfig(legacyAccentPair(), AccentHarmony.MANUAL)
+            prefs.edit().putAccentPalette(migrated).apply()
+            return migrated
+        }
+        set(value) = prefs.edit().putAccentPalette(value).apply()
+
     var manualPrimaryColor: Int
-        get() = prefs.getInt("manual_primary_color", 0xFF38BDF8.toInt())
-        set(value) = prefs.edit().putInt("manual_primary_color", value).apply()
+        get() = accentPaletteConfig.colors[0]
+        set(value) {
+            accentPaletteConfig = AccentPaletteConfig(accentPaletteConfig.colors.toMutableList().apply { this[0] = value or 0xFF000000.toInt() })
+        }
 
     var manualSecondaryColor: Int
-        get() = prefs.getInt("manual_secondary_color", 0xFFA855F7.toInt())
-        set(value) = prefs.edit().putInt("manual_secondary_color", value).apply()
+        get() = accentPaletteConfig.colors[1]
+        set(value) {
+            accentPaletteConfig = AccentPaletteConfig(accentPaletteConfig.colors.toMutableList().apply { this[1] = value or 0xFF000000.toInt() })
+        }
 
     var extractedPrimaryColor: Int
         get() = prefs.getInt("extracted_primary_color", 0xFF38BDF8.toInt())
@@ -304,7 +329,7 @@ class AppPrefs(context: Context) {
                 bgMode = bgMode.takeUnless { it == 4 },
                 particlesOverlay = particlesOverlayOnCustomBg, parallax = parallaxEnabled,
                 splashes = splashesEnabled, autoPalette = useAutoPalette,
-                manualPrimary = manualPrimaryColor, manualSecondary = manualSecondaryColor, themeMode = themeMode
+                manualPrimary = manualPrimaryColor, manualSecondary = manualSecondaryColor, themeMode = themeMode, accentPalette = accentPaletteConfig
             ),
             account = accountId.takeIf(String::isNotBlank)?.let { id ->
                 BackupAccountSettings(
@@ -326,8 +351,7 @@ class AppPrefs(context: Context) {
                 .putBoolean("parallax_enabled", a.parallax)
                 .putBoolean("splashes_enabled", a.splashes)
                 .putBoolean("use_auto_palette", a.autoPalette)
-                .putInt("manual_primary_color", a.manualPrimary)
-                .putInt("manual_secondary_color", a.manualSecondary)
+                .putAccentPalette(a.accentPalette ?: AccentPaletteConfig(listOf(a.manualPrimary, a.manualSecondary), AccentHarmony.MANUAL))
         }
         backup.account?.takeIf { it.matches(accountId) }?.let { a ->
             edit.putStringSet(hiddenKey("hidden_courses", accountId), HashSet(a.hiddenCourses))

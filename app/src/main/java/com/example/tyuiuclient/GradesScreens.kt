@@ -86,7 +86,7 @@ fun GradesOverviewScreen(
                     Text("Оценок пока нет", modifier = Modifier.align(Alignment.Center).lightForegroundPlate(10.dp))
                 }
                 else -> {
-                    LazyColumn(
+                    EdgeFadedLazyColumn(
                         modifier = Modifier.fillMaxSize(),
                         contentPadding = secondaryListPadding(),
                         verticalArrangement = Arrangement.spacedBy(10.dp)
@@ -221,7 +221,7 @@ fun CourseGradesScreen(
                     Text("В этом курсе оценки не выставлены", modifier = Modifier.align(Alignment.Center).lightForegroundPlate(10.dp))
                 }
                 else -> {
-                    LazyColumn(
+                    EdgeFadedLazyColumn(
                         modifier = Modifier.fillMaxSize(),
                         contentPadding = secondaryListPadding(),
                         verticalArrangement = Arrangement.spacedBy(10.dp)

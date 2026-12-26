@@ -36,6 +36,7 @@ fun AuroraBackground(
     modifier: Modifier = Modifier
 ) {
     val palette = LocalAppPalette.current
+    val paletteColors = remember(palette) { palette.colors }
     val isResumed = rememberIsLifecycleResumed()
     var elapsedSec by remember { mutableFloatStateOf(0f) }
     var frameNanos by remember { mutableLongStateOf(0L) }
@@ -82,7 +83,7 @@ fun AuroraBackground(
         val shiftY = parallaxTilt.y * h * 0.04f
 
         // 3 layered translucent aurora waves
-        val colors = arrayOf(
+        val colors = if (paletteColors.size > 2) paletteColors else listOf(
             palette.primary,
             palette.secondary,
             Color(0xFF2DD4BF)
@@ -92,12 +93,12 @@ fun AuroraBackground(
         val speeds = floatArrayOf(0.42f, -0.34f, 0.28f)
 
         val steps = 18
-        for (layer in 0 until 3) {
+        for (layer in colors.indices) {
             val baseColor = colors[layer]
-            val baseY = h * baseYFracs[layer] + shiftY * (0.6f + layer * 0.35f)
-            val amp = h * ampFracs[layer]
-            val spd = speeds[layer]
-            val bandHeight = h * (0.28f + layer * 0.05f)
+            val baseY = h * (if (colors.size == 3) baseYFracs[layer] else 0.20f + 0.50f * layer / colors.lastIndex) + shiftY * (0.6f + layer * 0.35f)
+            val amp = h * ampFracs[layer % ampFracs.size]
+            val spd = speeds[layer % speeds.size]
+            val bandHeight = h * (0.28f + (if (colors.size == 3) layer.toFloat() else layer * 2f / colors.lastIndex) * 0.05f)
 
             // Soft radial glow core floating along the wave
             val glowX = w * (0.5f + 0.32f * sin(t * (0.25f + layer * 0.09f) + layer * 2.1f)) + shiftX
@@ -232,6 +233,7 @@ fun ConstellationsBackground(
     modifier: Modifier = Modifier
 ) {
     val palette = LocalAppPalette.current
+    val paletteColors = remember(palette) { palette.colors }
     val isResumed = rememberIsLifecycleResumed()
     val pool = remember { StarFieldPool(52) }
     var elapsedSec by remember { mutableFloatStateOf(0f) }
@@ -294,7 +296,7 @@ fun ConstellationsBackground(
                 val dist = hypot(dx, dy)
                 if (dist < maxLinkDist) {
                     val strength = 1f - (dist / maxLinkDist)
-                    val lineColor = if ((i + j) % 2 == 0) palette.primary else palette.secondary
+                    val lineColor = paletteColors[(i + j) % paletteColors.size]
                     drawLine(
                         color = lineColor.copy(alpha = strength * 0.28f),
                         start = Offset(x1, y1),
@@ -308,7 +310,7 @@ fun ConstellationsBackground(
         // Draw twinkling stars
         for (i in 0 until pool.count) {
             val twinkle = 0.55f + 0.45f * sin(t * (1.5f + pool.depth[i]) + pool.phase[i])
-            val starColor = when (i % 3) {
+            val starColor = if (paletteColors.size > 2) { if (i % (paletteColors.size + 1) == paletteColors.size) Color(0xFFF1F5F9) else paletteColors[i % (paletteColors.size + 1)] } else when (i % 3) {
                 0 -> palette.primary
                 1 -> palette.secondary
                 else -> Color(0xFFF1F5F9)
@@ -338,7 +340,7 @@ fun ConstellationsBackground(
             val tailY = headY - pool.mvy[m] * h * 0.14f
             drawLine(
                 brush = Brush.linearGradient(
-                    colors = listOf(Color.Transparent, palette.primary.copy(alpha = alpha * 0.9f), Color.White.copy(alpha = alpha)),
+                    colors = listOf(Color.Transparent, (if (paletteColors.size > 2) paletteColors[m % paletteColors.size] else palette.primary).copy(alpha = alpha * 0.9f), Color.White.copy(alpha = alpha)),
                     start = Offset(tailX, tailY),
                     end = Offset(headX, headY)
                 ),
@@ -386,6 +388,7 @@ fun MatrixGridBackground(
     modifier: Modifier = Modifier
 ) {
     val palette = LocalAppPalette.current
+    val paletteColors = remember(palette) { palette.colors }
     val isResumed = rememberIsLifecycleResumed()
     val pool = remember { MatrixStreamPool(22) }
     var elapsedSec by remember { mutableFloatStateOf(0f) }
@@ -437,7 +440,7 @@ fun MatrixGridBackground(
             val curved = linear * linear
             val y = horizonY + curved * gridHeight
             drawLine(
-                color = palette.primary.copy(alpha = (0.05f + curved * 0.20f)),
+                color = (if (paletteColors.size > 2) paletteColors[i % paletteColors.size] else palette.primary).copy(alpha = (0.05f + curved * 0.20f)),
                 start = Offset(0f, y),
                 end = Offset(w, y),
                 strokeWidth = (0.9f + curved * 0.7f) * density
@@ -449,7 +452,7 @@ fun MatrixGridBackground(
         for (r in -rays / 2..rays / 2) {
             val bottomX = vanishX + (r.toFloat() / (rays / 2f)) * w * 1.15f
             drawLine(
-                color = palette.secondary.copy(alpha = 0.14f),
+                color = (if (paletteColors.size > 2) paletteColors[(r + rays / 2) % paletteColors.size] else palette.secondary).copy(alpha = 0.14f),
                 start = Offset(vanishX, horizonY),
                 end = Offset(bottomX, h),
                 strokeWidth = 1.0f * density
@@ -473,7 +476,7 @@ fun MatrixGridBackground(
             val cx = (i + 0.5f) * colW + parallaxTilt.x * 12f
             val head = pool.headY[i] * h
             val tail = (pool.headY[i] - pool.length[i]) * h
-            val accent = if (i % 3 == 0) palette.secondary else palette.primary
+            val accent = if (paletteColors.size > 2) paletteColors[i % paletteColors.size] else if (i % 3 == 0) palette.secondary else palette.primary
             val pulse = 0.65f + 0.35f * sin(t * 2.2f + pool.phase[i])
 
             drawLine(

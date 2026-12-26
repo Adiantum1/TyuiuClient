@@ -128,7 +128,7 @@ import androidx.compose.foundation.verticalScroll
 private enum class Screen {
     LOGIN, DASHBOARD, SCHEDULE, COURSES, COURSE_DETAIL, PORTFOLIO, ATTESTATION,
     ASSIGNMENT_DETAIL, WEBVIEW, GRADES_OVERVIEW, COURSE_GRADES, EVENTS,
-    SETTINGS, SESSIONS, TEACHERS, PRIVATE_FILES, DOCUMENTS,
+    SETTINGS, SESSIONS, TEACHERS, PRIVATE_FILES, DOCUMENTS, ACCENT_EDITOR,
 }
 
 private enum class StartupStage {
@@ -264,6 +264,9 @@ fun TyuiuApp(prefs: AppPrefs, cacheFile: File) {
         mutableStateOf(if (hasSavedSession) Screen.DASHBOARD else Screen.LOGIN)
     }
 
+    // Keep Settings at the same scroll position when visiting its color-editor submenu.
+    val settingsScrollState = rememberScrollState()
+
     // Background, Parallax & Dynamic Palette state
     var bgMode by remember { mutableIntStateOf(prefs.bgMode) }
     var themeMode by remember { mutableStateOf(prefs.themeMode) }
@@ -301,18 +304,17 @@ fun TyuiuApp(prefs: AppPrefs, cacheFile: File) {
     }
 
     var useAutoPalette by remember { mutableStateOf(prefs.useAutoPalette) }
-    var manualPrimary by remember { mutableStateOf(Color(prefs.manualPrimaryColor)) }
-    var manualSecondary by remember { mutableStateOf(Color(prefs.manualSecondaryColor)) }
+    var manualPalette by remember { mutableStateOf(prefs.accentPaletteConfig) }
     var extractedPrimary by remember { mutableStateOf(Color(prefs.extractedPrimaryColor)) }
     var extractedSecondary by remember { mutableStateOf(Color(prefs.extractedSecondaryColor)) }
 
     val activePalette = remember(
         useAutoPalette, bgMode, customBgUri,
-        manualPrimary, manualSecondary,
+        manualPalette,
         extractedPrimary, extractedSecondary
     ) {
         when {
-            !useAutoPalette -> AppAccentPalette(manualPrimary, manualSecondary)
+            !useAutoPalette -> manualPalette.toPalette()
             bgMode == 4 && customBgUri.isNotBlank() -> AppAccentPalette(extractedPrimary, extractedSecondary)
             else -> DynamicPaletteEngine.defaultForBgMode(bgMode)
         }
@@ -492,8 +494,7 @@ fun TyuiuApp(prefs: AppPrefs, cacheFile: File) {
                 parallaxEnabled = prefs.parallaxEnabled
                 splashesEnabled = prefs.splashesEnabled
                 useAutoPalette = prefs.useAutoPalette
-                manualPrimary = Color(prefs.manualPrimaryColor)
-                manualSecondary = Color(prefs.manualSecondaryColor)
+                manualPalette = prefs.accentPaletteConfig
                 pendingBackup = null
                 backupMessage = if (backup.account != null && !backup.account.matches(accountId))
                     "Интерфейс восстановлен. Данные другого аккаунта не перенесены."
@@ -1104,6 +1105,7 @@ fun TyuiuApp(prefs: AppPrefs, cacheFile: File) {
     BackHandler(enabled = currentScreen != Screen.LOGIN && currentScreen != Screen.DASHBOARD) {
         currentScreen = when (currentScreen) {
             Screen.COURSE_DETAIL -> Screen.COURSES
+            Screen.ACCENT_EDITOR -> Screen.SETTINGS
             Screen.ASSIGNMENT_DETAIL -> Screen.COURSE_DETAIL
             Screen.COURSE_GRADES -> Screen.GRADES_OVERVIEW
             Screen.WEBVIEW -> webViewReturnScreen
@@ -1328,6 +1330,8 @@ fun TyuiuApp(prefs: AppPrefs, cacheFile: File) {
                     splashesEnabled = splashesEnabled,
                     useAutoPalette = useAutoPalette,
                     activePalette = activePalette,
+                    manualPalette = manualPalette,
+                    settingsScrollState = settingsScrollState,
                     savedAccountsCount = savedAccounts.size,
                     onBack = { currentScreen = Screen.DASHBOARD },
                     onSaveCustomName = { newName ->
@@ -1420,14 +1424,7 @@ fun TyuiuApp(prefs: AppPrefs, cacheFile: File) {
                         useAutoPalette = enabled
                         prefs.useAutoPalette = enabled
                     },
-                    onSelectManualPrimary = { color ->
-                        manualPrimary = color
-                        prefs.manualPrimaryColor = color.toArgb()
-                    },
-                    onSelectManualSecondary = { color ->
-                        manualSecondary = color
-                        prefs.manualSecondaryColor = color.toArgb()
-                    },
+                    onOpenAccentEditor = { currentScreen = Screen.ACCENT_EDITOR },
                     onOpenAccounts = { showAccountSwitcher = true },
                     onOpenLayout = {
                         pendingBackup = null
@@ -1435,6 +1432,24 @@ fun TyuiuApp(prefs: AppPrefs, cacheFile: File) {
                         showLayoutDialog = true
                     },
                     onLogout = { performLogout() }
+                )
+
+                Screen.ACCENT_EDITOR -> AccentPaletteScreen(
+                    config = manualPalette,
+                    useAutoPalette = useAutoPalette,
+                    onToggleAuto = { enabled ->
+                        useAutoPalette = enabled
+                        prefs.useAutoPalette = enabled
+                    },
+                    onChange = { config ->
+                        manualPalette = config
+                        prefs.accentPaletteConfig = config
+                        if (useAutoPalette) {
+                            useAutoPalette = false
+                            prefs.useAutoPalette = false
+                        }
+                    },
+                    onBack = { currentScreen = Screen.SETTINGS }
                 )
 
                 Screen.ATTESTATION -> AttestationScreen(
@@ -1965,12 +1980,10 @@ internal fun DashboardScreen(
         ) {
             DashboardClockPanel(lightDashboard, backdrop, solidCards,
                 motion = Offset(-parallaxTilt.x * 6f, -parallaxTilt.y * 6f)) {
-                Text(
-                    text = timeText,
-                    fontSize = 44.sp,
-                    fontWeight = FontWeight.Bold,
-                    style = dashboardGlyphStyle(LocalTextStyle.current, lightDashboard),
-                    color = if (lightDashboard) lightClockAccent(palette.primary) else MaterialTheme.colorScheme.primary
+                DashboardOutlinedClock(
+                    time = timeText,
+                    color = if (lightDashboard) lightClockAccent(palette.primary) else MaterialTheme.colorScheme.primary,
+                    light = lightDashboard
                 )
                 Spacer(Modifier.height(4.dp))
                 Text(
@@ -2047,11 +2060,13 @@ internal fun DashboardScreen(
                     Spacer(Modifier.height(if (lightDashboard) DashboardChromeGap else 8.dp))
                 }
 
+                ScrollErosionGridViewport(gridState) { viewportModifier ->
                 LazyVerticalGrid(
                     state = gridState,
                     columns = GridCells.Fixed(2),
                     modifier = Modifier
                         .fillMaxSize()
+                        .then(viewportModifier)
                         .pointerInput(Unit) {
                             detectDragGesturesAfterLongPress(
                                 onDragStart = { startOffset ->
@@ -2142,6 +2157,7 @@ internal fun DashboardScreen(
                                 .testTag("dashboard-tile-${tile.name}")
                         )
                     }
+                }
                 }
             }
         }
@@ -2315,7 +2331,7 @@ internal fun CoursesScreen(
                                 .padding(start = SecondaryCompactInset, end = SecondaryCompactInset, bottom = 6.dp)
                         )
 
-                        LazyColumn(
+                        EdgeFadedLazyColumn(
                             modifier = Modifier.fillMaxSize(),
                             contentPadding = PaddingValues(12.dp),
                             verticalArrangement = Arrangement.spacedBy(10.dp)
@@ -2553,7 +2569,7 @@ private fun EduconTagsDialog(title: String, initial: List<String>, onDismiss: ()
         onDismissRequest = onDismiss,
         title = { Text("Теги: $title", maxLines = 2, overflow = TextOverflow.Ellipsis) },
         text = {
-            Column(modifier = Modifier.heightIn(max = 350.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            EdgeFadedColumn(modifier = Modifier.heightIn(max = 350.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (selected.isEmpty()) {
                     Text("Тегов пока нет", style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -2790,7 +2806,7 @@ internal fun CourseDetailScreen(
                         modifier = Modifier.align(Alignment.Center).lightForegroundPlate().padding(24.dp))
                     sections.isEmpty() -> Text("В курсе пока пусто", modifier = Modifier.align(Alignment.Center).lightForegroundPlate(10.dp))
                     visible.isEmpty() -> Text("Ничего не найдено", modifier = Modifier.align(Alignment.Center).lightForegroundPlate(10.dp))
-                    else -> LazyColumn(
+                    else -> EdgeFadedLazyColumn(
                         state = listState,
                         modifier = Modifier.fillMaxSize(),
                         contentPadding = PaddingValues(12.dp),
@@ -2927,7 +2943,7 @@ internal fun AssignmentDetailScreen(
                     onRetry?.let { Button(onClick = it) { Text("Повторить") } }
                 }
                 detail != null -> {
-                    LazyColumn(
+                    EdgeFadedLazyColumn(
                         modifier = Modifier.fillMaxSize().testTag("assignment-detail-list"),
                         contentPadding = secondaryListPadding(),
                         verticalArrangement = Arrangement.spacedBy(12.dp)
@@ -3347,16 +3363,15 @@ internal fun ScheduleScreen(
                             }
 
                         if (dayItems.isEmpty()) {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .verticalScroll(rememberScrollState()),
-                                contentAlignment = Alignment.Center
+                            EdgeFadedColumn(
+                                modifier = Modifier.fillMaxSize(),
+                                verticalArrangement = Arrangement.Center,
+                                horizontalAlignment = Alignment.CenterHorizontally
                             ) {
                                 Text("Пар нет")
                             }
                         } else {
-                            LazyColumn(
+                            EdgeFadedLazyColumn(
                                 modifier = Modifier.fillMaxSize(),
                                 contentPadding = PaddingValues(12.dp),
                                 verticalArrangement = Arrangement.spacedBy(10.dp)

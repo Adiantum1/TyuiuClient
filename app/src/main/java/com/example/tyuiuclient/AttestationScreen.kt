@@ -394,7 +394,7 @@ fun AttestationScreen(
             }
 
             if (viewTab == 0) {
-                LazyColumn(
+                EdgeFadedLazyColumn(
                     modifier = Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(16.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
@@ -404,7 +404,7 @@ fun AttestationScreen(
                     }
                 }
             } else {
-                LazyColumn(
+                EdgeFadedLazyColumn(
                     modifier = Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(16.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -468,7 +468,7 @@ fun AttestationScreen(
             onDismissRequest = { showStudentPicker = false },
             title = { Text("Выбрать студента") },
             text = {
-                LazyColumn(modifier = Modifier.heightIn(max = 360.dp)) {
+                EdgeFadedLazyColumn(modifier = Modifier.heightIn(max = 360.dp)) {
                     items(allStudentNames) { name ->
                         TextButton(
                             modifier = Modifier.fillMaxWidth(),

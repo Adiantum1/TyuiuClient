@@ -343,6 +343,8 @@ fun SettingsScreen(
     splashesEnabled: Boolean,
     useAutoPalette: Boolean,
     activePalette: AppAccentPalette,
+    manualPalette: AccentPaletteConfig,
+    settingsScrollState: androidx.compose.foundation.ScrollState,
     savedAccountsCount: Int,
     onBack: () -> Unit,
     onSaveCustomName: (String) -> Unit,
@@ -361,8 +363,7 @@ fun SettingsScreen(
     onToggleParallax: (Boolean) -> Unit,
     onToggleSplashes: (Boolean) -> Unit,
     onToggleAutoPalette: (Boolean) -> Unit,
-    onSelectManualPrimary: (Color) -> Unit,
-    onSelectManualSecondary: (Color) -> Unit,
+    onOpenAccentEditor: () -> Unit,
     onOpenAccounts: () -> Unit,
     onOpenLayout: () -> Unit,
     onLogout: () -> Unit
@@ -456,6 +457,7 @@ fun SettingsScreen(
         6 to "Созвездия",
         7 to "Матрица",
         LAVA_LAMP_BG_MODE to "Лавалампа",
+        MOLTEN_LAVA_BG_MODE to "Лава",
         4 to "Свой фон"
     )
     val activeBackgroundLabel = bgOptions.firstOrNull { it.first == bgMode }?.second ?: "Фон"
@@ -471,12 +473,12 @@ fun SettingsScreen(
             )
         }
     ) { innerPadding ->
-        Column(
+        EdgeFadedColumn(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(innerPadding)
-                .verticalScroll(rememberScrollState())
-                .padding(start = SecondaryWideInset, end = SecondaryWideInset, bottom = 12.dp),
+                .padding(innerPadding),
+            state = settingsScrollState,
+            contentModifier = Modifier.padding(start = SecondaryWideInset, end = SecondaryWideInset, bottom = 12.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             SecondarySectionHeading("Профиль", subtitle = "Личные данные и аккаунты")
@@ -721,8 +723,7 @@ fun SettingsScreen(
                             )
                         }
                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            PaletteSample(activePalette.primary)
-                            PaletteSample(activePalette.secondary)
+                            activePalette.colors.take(2).forEach { PaletteSample(it) }
                         }
                     }
 
@@ -733,30 +734,8 @@ fun SettingsScreen(
                         onCheckedChange = onToggleAutoPalette
                     )
 
-                    if (!useAutoPalette) {
-                        HorizontalDivider(color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.10f))
-                        Text(
-                            text = "Основной акцент",
-                            style = MaterialTheme.typography.labelLarge,
-                            fontWeight = FontWeight.Medium,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                        ColorSwatchRow(
-                            selectedColor = activePalette.primary,
-                            onSelect = onSelectManualPrimary
-                        )
-
-                        Text(
-                            text = "Дополнительный акцент",
-                            style = MaterialTheme.typography.labelLarge,
-                            fontWeight = FontWeight.Medium,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                        ColorSwatchRow(
-                            selectedColor = activePalette.secondary,
-                            onSelect = onSelectManualSecondary
-                        )
-                    }
+                    HorizontalDivider(color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.10f))
+                    AccentPaletteSettingsRow(manualPalette, onOpenAccentEditor)
                 }
             }
 
@@ -990,7 +969,7 @@ private fun PaletteSample(color: Color) {
 }
 
 @Composable
-private fun ColorSwatchRow(
+internal fun ColorSwatchRow(
     selectedColor: Color,
     onSelect: (Color) -> Unit
 ) {

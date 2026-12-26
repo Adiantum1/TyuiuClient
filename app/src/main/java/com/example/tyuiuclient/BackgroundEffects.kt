@@ -231,6 +231,7 @@ fun FloatingParticlesBackground(
         }
     }
 
+    val particleColors = remember(palette) { palette.colors + Color(0xFFE2F1FF) }
     val baseBrush = remember(palette.primary, palette.secondary) {
         Brush.verticalGradient(
             colors = listOf(
@@ -261,7 +262,7 @@ fun FloatingParticlesBackground(
             val pulse = 0.5f + 0.5f * sin(t * pool.brightnessSpeed[i] + pool.brightnessPhase[i])
             val alpha = 0.20f + pulse * 0.72f
 
-            val baseColor = when (pool.colorSlot[i]) {
+            val baseColor = if (particleColors.size > 3) particleColors[i % particleColors.size] else when (pool.colorSlot[i]) {
                 0 -> palette.primary
                 1 -> palette.secondary
                 else -> Color(0xFFE2F1FF)
@@ -466,6 +467,7 @@ internal fun AppBackgroundHost(
             6 -> ConstellationsBackground(parallaxTilt = parallaxTilt, modifier = Modifier.fillMaxSize())
             7 -> MatrixGridBackground(parallaxTilt = parallaxTilt, modifier = Modifier.fillMaxSize())
             LAVA_LAMP_BG_MODE -> LavaLampBackground(modifier = parallaxModifier)
+            MOLTEN_LAVA_BG_MODE -> MoltenLavaBackground(modifier = parallaxModifier)
             else -> FloatingParticlesBackground(modifier = parallaxModifier)
         }
         // Keep 88% of the original wallpaper contrast even in the light theme.
